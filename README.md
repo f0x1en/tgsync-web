@@ -20,6 +20,9 @@ npm run web-test   # storage and sync tests in headless Chromium
 npm run web-e2e    # two people in headless Firefox, with accessibility checks
 ```
 
-After a change in tgsync: `git -C tgsync pull origin main`, then commit the new submodule commit.
+Every hour, CI follows tgsync's latest release by itself: it moves the submodule, takes tgsync's versions of
+the shared dependencies (`scripts/shared-deps.mjs`), tests, commits and publishes. To use unreleased tgsync code:
+`git -C tgsync pull origin main && node scripts/shared-deps.mjs && npm install`, then commit.
+tgsync's own CI tests this app against each of its changes.
 
 License: AGPL-3.0-or-later.

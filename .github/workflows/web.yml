@@ -1,30 +1,63 @@
 name: web
 # Tests tgsync web, builds it and publishes it on GitHub Pages (https://f0x1en.github.io/tgsync-web/).
 # The shared code (sync core, Telegram, setup) comes from the tgsync submodule.
+# Every hour (and when run by hand) it follows tgsync's latest release: moves the submodule to it, takes
+# its versions of the shared dependencies, tests, commits "build: tgsync at <tag>" and publishes.
 # Once: Settings -> Pages -> Source: GitHub Actions.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
-permissions: { contents: read, pages: write, id-token: write }
-concurrency: { group: "pages-${{ github.ref }}", cancel-in-progress: true }
+  schedule: [{ cron: "17 * * * *" }]
+permissions: { contents: write, pages: write, id-token: write }
+concurrency: { group: "pages-${{ github.ref }}", cancel-in-progress: false }
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs: { skip: "${{ steps.follow.outputs.skip }}" }
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }
+      - name: follow tgsync's latest release
+        id: follow
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag=$(gh release view -R f0x1en/tgsync --json tagName -q .tagName)
+          git -C tgsync fetch -q --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
+          git -C tgsync checkout -q "$tag"
+          if git diff --quiet tgsync; then
+            echo "tgsync is already at $tag"
+            [ "${{ github.event_name }}" = schedule ] && echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node scripts/shared-deps.mjs
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
+        if: steps.follow.outputs.skip != 'true'
         with: { node-version: "22", cache: npm }
-      - run: npm ci
-      - run: npm run web-test
+      - if: steps.follow.outputs.skip != 'true'
+        run: npm ci
+      - if: steps.follow.outputs.skip != 'true'
+        run: npm run web-test
         env: { CHROME: google-chrome }
-      - run: npm run web
+      - if: steps.follow.outputs.skip != 'true'
+        run: npm run web
+      - name: commit the new tgsync
+        if: steps.follow.outputs.tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add tgsync package.json package-lock.json
+          git commit -q -m "build: tgsync at ${{ steps.follow.outputs.tag }}"
+          git push -q origin HEAD:main
       - uses: actions/upload-pages-artifact@v3
+        if: steps.follow.outputs.skip != 'true'
         with: { path: web/dist }
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.skip != 'true'
     needs: build
     runs-on: ubuntu-latest
     environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }

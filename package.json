@@ -1,6 +1,6 @@
 {
   "name": "tgsync-web",
-  "version": "0.3.19",
+  "version": "0.3.23",
   "private": true,
   "description": "tgsync web: the browser app of tgsync (https://github.com/f0x1en/tgsync)",
   "license": "AGPL-3.0-or-later",
