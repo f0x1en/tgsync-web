@@ -630,7 +630,7 @@ class App {
           close = c;
           body.append(h("p", {}, QR_HOW), box, h("div", { class: "row end" }, h("button", { class: "ghost", onclick: () => c("phone") }, "Use phone number instead")));
         }).then((v) => (v === "phone" ? pick() : done ? undefined : cancel(new Error("Login cancelled."))));
-        return { show: (url: string) => box.replaceChildren(qrCanvas(url)), phone, close: () => { done = true; close(null); } };
+        return { show: (url: string) => box.replaceChildren(qrCanvas(h("canvas"), url)), phone, close: () => { done = true; close(null); } };
       } }),
     };
   }
