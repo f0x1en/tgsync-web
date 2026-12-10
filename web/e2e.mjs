@@ -3,7 +3,7 @@
 // edit one note at once and both edits survive; a file moved by alice arrives moved at bob's.
 // Screenshots (desktop and phone, light and dark) go to web/dist-shots/ for a look.
 //   npm run web && node web/e2e.mjs
-//   E2E_URL=https://f0x1en.github.io/tgsync/?demo node web/e2e.mjs   (the published site)
+//   E2E_URL=https://f0x1en.github.io/tgsync-web/?demo node web/e2e.mjs   (the published site)
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdtemp, mkdir, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";

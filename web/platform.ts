@@ -2,12 +2,12 @@
 // The browser (tgsync web): vault files in the Origin Private File System (OPFS), keys and the Telegram
 // login in localStorage (this browser profile only, never in the vault), Telegram over WebSocket
 // (as on phones), one tab at a time per vault through the Web Locks API.
-import type { Files, Stat, Writer } from "../host/src/files.ts";
-import { TMP_SUFFIX } from "../host/src/paths.ts";
-import { LockBusy, type Platform, type Store } from "../host/src/platform.ts";
-import { PREFIX } from "../host/src/node/home.ts";
-import { TransportError, type Message, type Transport } from "../host/src/transport.ts";
-import { webMtcute } from "../src/mobile.ts";
+import type { Files, Stat, Writer } from "../tgsync/host/src/files.ts";
+import { TMP_SUFFIX } from "../tgsync/host/src/paths.ts";
+import { LockBusy, type Platform, type Store } from "../tgsync/host/src/platform.ts";
+import { PREFIX } from "../tgsync/host/src/node/home.ts";
+import { TransportError, type Message, type Transport } from "../tgsync/host/src/transport.ts";
+import { webMtcute } from "../tgsync/src/mobile.ts";
 
 /** Demo mode (`?demo` in the address): groups live in this browser instead of Telegram, so two tabs can
  *  play two people with no Telegram account. Its vaults and keys never mix with real ones. */

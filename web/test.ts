@@ -2,12 +2,12 @@
 // In-browser tests of the web platform (OPFS files, tab lock) and of two vaults syncing through an
 // in-memory group, with real OPFS folders. web/run-test.mjs opens web/dist/test.html headless and
 // reads the result this page posts to /result.
-import { newIdentity } from "../host/src/crypto.ts";
-import { setConfigDir } from "../host/src/paths.ts";
-import { FakeChannel } from "../host/src/transport.ts";
-import { Vault } from "../host/src/vault.ts";
-import { w } from "../host/src/core.ts";
-import { LockBusy } from "../host/src/platform.ts";
+import { newIdentity } from "../tgsync/host/src/crypto.ts";
+import { setConfigDir } from "../tgsync/host/src/paths.ts";
+import { FakeChannel } from "../tgsync/host/src/transport.ts";
+import { Vault } from "../tgsync/host/src/vault.ts";
+import { w } from "../tgsync/host/src/core.ts";
+import { LockBusy } from "../tgsync/host/src/platform.ts";
 import { OpfsFiles, tabLock, vaultDir } from "./platform.ts";
 
 setConfigDir(".obsidian");

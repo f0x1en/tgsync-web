@@ -1,5 +1,5 @@
 {
-  "extends": "../tsconfig.json",
+  "extends": "../tgsync/tsconfig.json",
   "compilerOptions": { "lib": ["ES2023", "DOM", "DOM.Iterable", "DOM.AsyncIterable"] },
-  "include": [".", "../src", "../host/src"]
+  "include": [".", "../tgsync/src", "../tgsync/host/src"]
 }
