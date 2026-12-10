@@ -2,6 +2,8 @@
 
 The browser app of [tgsync](https://github.com/f0x1en/tgsync): sync a vault of notes, end-to-end encrypted,
 through a private Telegram group, from any browser. Notes stay in the browser (OPFS); nothing goes to a server of ours.
+Your keys and Telegram login stay in this browser's local storage, never in the vault: make a key backup (Settings → Key backup)
+before clearing site data. The same vaults and invites work in the [Obsidian plugin](https://github.com/f0x1en/tgsync).
 
 **Try it, no account needed:** <https://f0x1en.github.io/tgsync-web/?demo>
 
