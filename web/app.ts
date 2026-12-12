@@ -11,6 +11,7 @@ import { connect, saveCreds, type LoginPrompts } from "../tgsync/host/src/node/t
 import { QR_HOW, qrCanvas } from "../tgsync/src/qr.ts";
 import { readBackup, restoreBackup } from "../tgsync/host/src/node/backup.ts";
 import { decodeInvite, inviteLink, readInvite } from "../tgsync/host/src/protocol.ts";
+import { isSandboxLink } from "../tgsync/host/src/node/home.ts";
 import { Pace } from "../tgsync/host/src/node/pace.ts";
 import { LockBusy, usePlatform } from "../tgsync/host/src/platform.ts";
 import { INTERNAL_DIR, TMP_SUFFIX, makeIgnore, setConfigDir } from "../tgsync/host/src/paths.ts";
@@ -600,8 +601,8 @@ class App {
     await modal<void>("Invite someone", (body) => {
       const out = h("div", {}, h("p", {}, "Making the invite…"));
       body.replaceChildren(
-        h("p", { class: "hint" }, "Send this link to one person in a private chat, or open it on your other device (web or Obsidian). " +
-          "Nothing reaches them until you let them in."), out);
+        h("p", { class: "hint" }, DEMO ? "Demo invite: open it in another tab of this browser. It does not work on other devices or browsers: demo vaults live only here."
+          : "Send this link to one person in a private chat, or open it on your other device (web or Obsidian). Nothing reaches them until you let them in."), out);
       void (async () => {
         const link = inviteLink(await this.setup.invite(), this.vault ?? "", `${location.origin}${location.pathname}${DEMO ? "?demo" : ""}`);
         const copy = async () => navigator.clipboard.writeText(link).then(() => true, () => false);
@@ -728,6 +729,7 @@ class App {
       try { inv = decodeInvite(k.invite.trim()); } catch {
         throw new Error("Logging in needs a Telegram API key. Starting a vault? Enter your API id and hash above. Joining? Use Join with an invite: the invite brings the key.");
       }
+      if (isSandboxLink(inv.link)) throw new Error("This is a demo invite: it works only in the browser that made it. Open it in another tab of that browser, with ?demo in the address.");
       if (!inv.api) throw new Error("This invite has no API key (made by an older tgsync). Ask the member for a new invite.");
       saveCreds(this.setup.profile(), { api_id: inv.api[0], api_hash: inv.api[1], proxy: null });
     }
