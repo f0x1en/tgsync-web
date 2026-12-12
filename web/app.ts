@@ -6,17 +6,18 @@
 import { Marked, type Tokens } from "marked";
 import { applyPatch, createPatch } from "diff";
 import { unzipSync, zipSync } from "fflate";
-import { VaultHost } from "../tgsync/host/src/node/host.ts";
+import { Stopped, VaultHost } from "../tgsync/host/src/node/host.ts";
 import { connect, saveCreds, type LoginPrompts } from "../tgsync/host/src/node/telegram.ts";
 import { QR_HOW, qrCanvas } from "../tgsync/src/qr.ts";
 import { readBackup, restoreBackup } from "../tgsync/host/src/node/backup.ts";
 import { decodeInvite, inviteLink, readInvite } from "../tgsync/host/src/protocol.ts";
+import { isSandboxLink } from "../tgsync/host/src/node/home.ts";
 import { Pace } from "../tgsync/host/src/node/pace.ts";
 import { LockBusy, usePlatform } from "../tgsync/host/src/platform.ts";
 import { INTERNAL_DIR, TMP_SUFFIX, makeIgnore, setConfigDir } from "../tgsync/host/src/paths.ts";
 import { OfflineError } from "../tgsync/host/src/transport.ts";
 import { DEVICE_IGNORE_FILE, type Report } from "../tgsync/host/src/vault.ts";
-import { CHOICES, deviceIgnore } from "../tgsync/src/choices.ts";
+import { CHOICES, DEFAULT_SKIP, deviceIgnore } from "../tgsync/src/choices.ts";
 import { VaultSetup, withCode, named, ROLE_TEXT, rolesFor, letInRoles, firstRole, type Advanced, type Ask } from "../tgsync/src/setup.ts";
 import type { Role } from "../tgsync/host/src/protocol.ts";
 import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
@@ -257,7 +258,7 @@ function renderMarkdown(text: string): HTMLElement {
 
 // ------------------------------------------------------------------ settings (this browser)
 interface Settings { auto: boolean; every: number; refused: string[]; skip: string[]; skipFolders: string; account: string }
-const DEFAULTS: Settings = { auto: true, every: 30, refused: [], skip: [], skipFolders: "", account: "" };
+const DEFAULTS: Settings = { auto: true, every: 30, refused: [], skip: DEFAULT_SKIP, skipFolders: "", account: "" };
 const settingsKey = (v: string) => `tgsync-web/${DEMO ? "demo-" : ""}vault/${v}`;
 /** Where "Logged in as …" is remembered for an account. */
 const meKey = (profile: string) => `tgsync-web/me/${profile}`;
@@ -600,8 +601,8 @@ class App {
     await modal<void>("Invite someone", (body) => {
       const out = h("div", {}, h("p", {}, "Making the invite…"));
       body.replaceChildren(
-        h("p", { class: "hint" }, "Send this link to one person in a private chat, or open it on your other device (web or Obsidian). " +
-          "Nothing reaches them until you let them in."), out);
+        h("p", { class: "hint" }, DEMO ? "Demo invite: open it in another tab of this browser. It does not work on other devices or browsers: demo vaults live only here."
+          : "Send this link to one person in a private chat, or open it on your other device (web or Obsidian). Nothing reaches them until you let them in."), out);
       void (async () => {
         const link = inviteLink(await this.setup.invite(), this.vault ?? "", `${location.origin}${location.pathname}${DEMO ? "?demo" : ""}`);
         const copy = async () => navigator.clipboard.writeText(link).then(() => true, () => false);
@@ -728,6 +729,7 @@ class App {
       try { inv = decodeInvite(k.invite.trim()); } catch {
         throw new Error("Logging in needs a Telegram API key. Starting a vault? Enter your API id and hash above. Joining? Use Join with an invite: the invite brings the key.");
       }
+      if (isSandboxLink(inv.link)) throw new Error("This is a demo invite: it works only in the browser that made it. Open it in another tab of that browser, with ?demo in the address.");
       if (!inv.api) throw new Error("This invite has no API key (made by an older tgsync). Ask the member for a new invite.");
       saveCreds(this.setup.profile(), { api_id: inv.api[0], api_hash: inv.api[1], proxy: null });
     }
@@ -1276,9 +1278,14 @@ class App {
     return this.running;
   }
 
+  private writeChoices(host: VaultHost): Promise<void> {
+    return host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, enc.encode(deviceIgnore(this.settings.skip, this.settings.skipFolders, ".obsidian")), Date.now()));
+  }
+
   private async syncOnce(loud: boolean): Promise<void> {
     const host = this.host;
     if (!host) return;
+    if (!(await host.files.stat(DEVICE_IGNORE_FILE))) await this.writeChoices(host); // before the first upload or download
     if (this.state === "removed" && !this.setup.isWaiting()) return; // nothing to sync until asked to join again
     if ((!host.cfg() || this.setup.isWaiting()) && !(await this.finishJoin(loud))) return;
     this.show("syncing");
@@ -1303,6 +1310,7 @@ class App {
     } catch (e) {
       if (host !== this.host) return;
       if (e instanceof LockBusy) { this.show("busy"); this.again = false; return; }
+      if (e instanceof Stopped) { this.again = false; return; } // Stop syncing: leave() takes it from here
       this.lastError = msg(e);
       if (/you were removed/.test(this.lastError)) { this.show("removed"); this.open = null; this.editor = null; await this.render(); return; }
       const offline = e instanceof OfflineError || /reach Telegram/i.test(this.lastError);
@@ -1611,7 +1619,7 @@ class App {
           h("button", { class: "quiet", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
             s.skipFolders = folders.value;
             this.saveSettings();
-            await this.host!.exclusive(() => this.host!.files.write(DEVICE_IGNORE_FILE, enc.encode(deviceIgnore(s.skip, s.skipFolders, ".obsidian")), Date.now()));
+            await this.writeChoices(this.host!);
             toast("Saved.");
             void this.sync(false);
           }) }, "Save what syncs")));

@@ -234,9 +234,7 @@ try {
   const code = await B.ev(`document.querySelector(".code").textContent`);
   await B.shot("07-waiting");
 
-  step(`alice: let bob in (code ${code})`);
-  await A.ev(`__btn("Sync now")`);
-  await A.synced("alice synced 2");
+  step(`alice: let bob in (code ${code})`); // no Sync now: bob's request must reach alice's tab by itself
   await A.until(`document.getElementById("asks").innerText.includes(${JSON.stringify(code)} + ") wants to join")`, "bob's request above the files", 30000);
   await shots(A, "07b-asks");
   await A.ev(`__btn("Let in")`);
