@@ -17,7 +17,7 @@ import { LockBusy, usePlatform } from "../tgsync/host/src/platform.ts";
 import { INTERNAL_DIR, TMP_SUFFIX, makeIgnore, setConfigDir } from "../tgsync/host/src/paths.ts";
 import { OfflineError } from "../tgsync/host/src/transport.ts";
 import { DEVICE_IGNORE_FILE, type Report } from "../tgsync/host/src/vault.ts";
-import { CHOICES, DEFAULT_SKIP, deviceIgnore } from "../tgsync/src/choices.ts";
+import { KINDS, DEFAULT_SKIP, deviceIgnore } from "../tgsync/src/choices.ts";
 import { VaultSetup, withCode, named, ROLE_TEXT, rolesFor, letInRoles, firstRole, type Advanced, type Ask } from "../tgsync/src/setup.ts";
 import type { Role } from "../tgsync/host/src/protocol.ts";
 import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
@@ -1279,7 +1279,7 @@ class App {
   }
 
   private writeChoices(host: VaultHost): Promise<void> {
-    return host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, enc.encode(deviceIgnore(this.settings.skip, this.settings.skipFolders, ".obsidian")), Date.now()));
+    return host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, enc.encode(deviceIgnore(["."], this.settings.skipFolders.split(/[\n,]/).map((f) => f.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")).filter(Boolean), this.settings.skip.filter((k) => k in KINDS), [], ".obsidian")), Date.now()));
   }
 
   private async syncOnce(loud: boolean): Promise<void> {
@@ -1407,7 +1407,7 @@ class App {
         };
         body.replaceChildren(
           h("ul", { class: "list" }, ...m.members.map((p) => {
-            const can = rolesFor(me, p, owners);
+            const can = rolesFor(me, p);
             return h("li", { class: "row" },
             h("span", { class: "grow who" }, h("strong", { dir: "auto" }, p.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, "")),
               h("span", { class: "hint", title: "Their check code" }, /\(([0-9a-f]{4}-[0-9a-f]{4})\)$/.exec(p.name)?.[1] ?? ""),
@@ -1609,7 +1609,7 @@ class App {
       body.append(h("h3", {}, "Syncing"), h("label", { class: "row" }, auto, "Sync by itself"),
         h("label", { class: "row" }, "Check for others' changes every", every, "seconds"));
       if (set) {
-        const kinds = Object.entries(CHOICES).map(([k, c]) => h("label", { class: "row" },
+        const kinds = Object.entries(KINDS).map(([k, c]) => h("label", { class: "row" },
           h("input", { type: "checkbox", checked: !s.skip.includes(k), onchange: (e: Event) => {
             s.skip = (e.target as HTMLInputElement).checked ? s.skip.filter((x) => x !== k) : [...s.skip, k];
           } }), c.name));
