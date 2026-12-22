@@ -99,6 +99,13 @@ export class OpfsFiles implements Files {
     await (await this.dir(d)).removeEntry(name);
   }
 
+  async move(from: string, to: string): Promise<void> {
+    if (await this.stat(to)) throw new Error("the new name is taken");
+    const [d, name] = split(from), [toDir, toName] = split(to);
+    const h = await (await this.dir(d)).getFileHandle(name);
+    await (h as unknown as { move(dir: FileSystemDirectoryHandle, name: string): Promise<void> }).move(await this.dir(toDir, true), toName);
+  }
+
   async mkdir(path: string): Promise<void> { await this.dir(path, true); }
 
   async rmdirIfEmpty(path: string): Promise<boolean> {

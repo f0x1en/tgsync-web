@@ -72,6 +72,18 @@ await test("files: writing over a file swaps it in place; readers never find it 
   eq(missing, 0, "times a.md was missing");
 });
 
+await test("files: move renames into a new folder, never over a file", async () => {
+  const f = await fresh("t-move");
+  await f.write("a.md", enc.encode("a"), 0);
+  await f.write("b.md", enc.encode("b"), 0);
+  let refused = false;
+  try { await f.move("a.md", "b.md"); } catch { refused = true; }
+  eq(refused, true, "refused");
+  await f.move("a.md", "New/c.md");
+  eq(await all(f), ["New/c.md", "b.md"], "files");
+  eq(dec.decode(await f.read("New/c.md")) + dec.decode(await f.read("b.md")), "ab", "text");
+});
+
 await test("files: aborted writer leaves nothing", async () => {
   const f = await fresh("t-abort");
   const wr = await f.writer("x.bin");
