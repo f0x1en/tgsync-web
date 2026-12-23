@@ -1,5 +1,27 @@
 {
-  "extends": "../tgsync/tsconfig.json",
-  "compilerOptions": { "lib": ["ES2023", "DOM", "DOM.Iterable", "DOM.AsyncIterable"] },
-  "include": [".", "../tgsync/src", "../tgsync/host/src"]
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable",
+      "DOM.AsyncIterable"
+    ],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "."
+  ],
+  "files": [
+    "../node_modules/tgsync/host/src/wasm.d.ts"
+  ]
 }
