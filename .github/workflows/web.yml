@@ -1,7 +1,7 @@
 name: web
 # Tests tgsync web, builds it and publishes it on GitHub Pages (https://f0x1en.github.io/tgsync-web/).
-# The shared code (sync core, Telegram, setup) comes from the tgsync package (package.json pins it).
-# Every hour (and when run by hand) it follows tgsync's latest release: pins it, tests, commits "build: tgsync at <tag>" and publishes.
+# The shared code (sync core, Telegram, setup) comes from tgsync-core (package.json pins it).
+# Every hour (and when run by hand) it follows the plugin's latest release (tgsync): pins the tgsync-core commit it uses, tests, commits "build: tgsync at <tag>" and publishes.
 # Once: Settings -> Pages -> Source: GitHub Actions.
 on:
   push:
@@ -25,13 +25,14 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           tag=$(gh release view -R f0x1en/tgsync --json tagName -q .tagName)
-          sha=$(gh api "repos/f0x1en/tgsync/commits/$tag" --jq .sha)
-          if grep -q "tgsync.git#$sha" package.json; then
+          dep=$(gh api "repos/f0x1en/tgsync/contents/package.json?ref=$tag" --jq '.content | @base64d | fromjson | .dependencies["tgsync-core"] // empty')
+          [ -n "$dep" ] || { echo "tgsync $tag does not use tgsync-core yet"; dep=$(npm pkg get dependencies.tgsync-core | tr -d '"'); }
+          if grep -qF "$dep" package.json; then
             echo "tgsync is already at $tag"
             [ "${{ github.event_name }}" = schedule ] && echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          npm pkg set "version=$tag" "dependencies.tgsync=git+https://github.com/f0x1en/tgsync.git#$sha"
+          npm pkg set "version=$tag" "dependencies.tgsync-core=$dep"
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - if: steps.follow.outputs.skip != 'true'

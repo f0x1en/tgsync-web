@@ -22,6 +22,6 @@
     "."
   ],
   "files": [
-    "../node_modules/tgsync/host/src/wasm.d.ts"
+    "../node_modules/tgsync-core/host/src/wasm.d.ts"
   ]
 }
