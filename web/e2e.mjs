@@ -271,7 +271,7 @@ try {
   await B.synced("bob synced, not read-only");
   await B.until(`!document.querySelector(".readonly")`, "bob's banner gone");
   await B.ev(`__btn("Members")`);
-  await B.until(`[...document.querySelectorAll("dialog[open] select")].filter((s) => s.value === "owner").length === 2`, "bob sees two owners, himself one", 30000);
+  await B.until(`document.querySelector("dialog[open] select")?.value === "owner" && /You\\s*Owner/.test(document.querySelector("dialog[open]").innerText)`, "bob sees two owners, himself one", 30000);
   await B.ev(`__btn("Close")`);
 
   step("both edit one note at once; both edits survive");
