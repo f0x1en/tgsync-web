@@ -143,8 +143,9 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       Bots instead of a login: not safe without a server (one shared bot token in the app could be taken out and used to
       wipe every vault); a bot per person needs BotFather and adding it to the group. Dropped by the user.
 
-- [x] 23. Match the plugin at 0.3.36 (2026-12-27, the user: same features, words and windows; the web keeps its own file list,
-      editor, start page and colours). One Version history window (replaces Put things back and Versions); Settings in the
-      plugin's order, with Members inside; Synced and Excluded folders with a picker; Sync activity with a kept log, filters,
-      Pause and Speed up; the invite's QR code; a moved or renamed file reaches the others as a rename. Different on
-      purpose: a web vault starts with the whole vault synced ("."), and has no Vault configuration sync (no Obsidian here).
+- [x] 23. Match Obsidian and the plugin at 0.3.36 (2026-12-27, the user: "everything must match with obsidian and the plugin
+      in it"). Obsidian's window: vault chooser, ribbon, Files and Search in the sidebar, tab, inline title, status bar,
+      settings window, quick switcher, its default light and dark look. The plugin's rows, words and windows: Set up syncing,
+      the settings tab, Version history, Sync activity in the right sidebar, the status bar's menu, join requests. Renames reach
+      the others as renames. "Use another account" is gone (the plugin has none); in demo mode `?demo=bob` says who a tab plays.
+      Different: a web vault starts with the whole vault synced ("."); no Vault configuration sync (no Obsidian here); one tab.

@@ -20,12 +20,12 @@ import { DEVICE_IGNORE_FILE, newReport, type Report } from "tgsync-core/host/src
 import { KINDS, DEFAULT_SKIP, deviceIgnore } from "tgsync-core/host/src/choices.ts";
 import { LOG_FILE, VaultSetup, withCode, named, ROLE_TEXT, rolesFor, letInRoles, firstRole, type Advanced, type Ask } from "tgsync-core/host/src/setup.ts";
 import type { Role } from "tgsync-core/host/src/protocol.ts";
-import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
+import { DEMO, VAULTS_DIR, tabLock, vaultNames, webPlatform } from "./platform.ts";
 import { attachFiles, createEditor, format, freshState, replaceText, savedState } from "./editor.ts";
 import type { EditorView } from "@codemirror/view";
 import type { EditorState } from "@codemirror/state";
 import { redo, undo } from "@codemirror/commands";
-import { createElement as svg, Activity, Bold, ChevronsUpDown, CirclePlay, ImagePlus, Link, List, SquareCheck, Download, Ellipsis, Eye, File, FileText, FileUp, Folder, FolderInput, FolderOutput, FolderPlus, History, Image, Library, Pause, Pencil, Plus, RefreshCw, Search, Settings, TextCursorInput, Trash, Users, type IconNode } from "lucide";
+import { createElement as svg, Activity, ArrowLeft, Bold, BookOpen, ChevronsDownUp, ChevronsUpDown, CirclePlay, ImagePlus, Link, List, SquareCheck, SquarePen, Download, Ellipsis, EllipsisVertical, FileSearch, FileUp, Files, FolderInput, FolderOutput, FolderPlus, History, PanelLeft, PanelRight, Pause, Pencil, RefreshCw, Search, Settings, TextCursorInput, Trash, Vault, X, type IconNode } from "lucide";
 
 usePlatform(webPlatform);
 setConfigDir(".obsidian"); // the same built-in rules as Obsidian vaults: one vault works from both
@@ -63,8 +63,8 @@ const msg = (e: unknown) => (e as Error)?.name === "QuotaExceededError"
   ? "This browser has no room left for tgsync's files. Free space on this device, or remove a vault you no longer use here (its Settings → Remove from this browser), then sync again."
   : (e as Error)?.message || String(e);
 
-/** Long work in the status pill: "Uploading 40 / 300 files". The next state replaces it. */
-function progress(text: string): void { $("status").textContent = text; $("status").dataset.state = "syncing"; }
+/** Long work in the status bar: "↻ Uploading 40 / 300 files". The next state replaces it. */
+function progress(text: string): void { $("status").textContent = `↻ ${text}`; $("status").dataset.state = "syncing"; }
 
 /** One message line at a time; messages of the same moment ("1 uploaded", "1 downloaded") join into it. `act`: what a
  *  click does (such a message stays alone). */
@@ -90,6 +90,10 @@ function formatBar(view: EditorView): HTMLElement {
     b(ImagePlus, "Add a picture", () => { const i = h("input", { type: "file", accept: "image/*", multiple: true, onchange: () => void attachFiles(view, [...(i.files ?? [])]) }); i.click(); }));
 }
 
+/** A button that is only an icon. */
+const iconButton = (ic: IconNode, label: string, run: (e: Event) => unknown, extra: Record<string, unknown> = {}) =>
+  h("button", { class: "icon", title: label, "aria-label": label, onclick: run, ...extra }, icon(ic));
+
 /** A small pop-up menu; a choice closes it. "-" is a divider. */
 function menu(label: string | Node, title: string, items: (HTMLElement | "-")[]): HTMLElement {
   const d = h("details", { class: "menu" }, h("summary", { title, "aria-label": title }, label));
@@ -97,12 +101,38 @@ function menu(label: string | Node, title: string, items: (HTMLElement | "-")[])
   d.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest(".menu-list button")) d.open = false; });
   return d;
 }
+/** The same menu at the mouse (a right click). */
+function menuAt(e: MouseEvent, items: (HTMLElement | "-")[]): void {
+  e.preventDefault();
+  e.stopPropagation();
+  document.getElementById("context")?.remove();
+  const m = menu("", "Menu", items) as HTMLDetailsElement;
+  m.id = "context";
+  m.open = true;
+  document.body.append(m);
+  const list = m.lastElementChild as HTMLElement;
+  list.style.left = `${Math.min(e.clientX, innerWidth - list.offsetWidth - 8)}px`;
+  list.style.top = `${Math.min(e.clientY, innerHeight - list.offsetHeight - 8)}px`;
+  m.addEventListener("toggle", () => { if (!m.open) m.remove(); });
+  list.querySelector("button")?.focus();
+}
+
+/** A settings row, as Obsidian draws one: name and description left, controls right. */
+const row = (name: string | Node, desc = "", ...controls: Kids) => h("div", { class: "setting-item" },
+  h("div", { class: "info" }, h("div", { class: "name", dir: "auto" }, name), desc ? h("div", { class: "hint", dir: "auto" }, desc) : null), h("div", { class: "control" }, ...controls));
+/** Rows in a card, under a heading (`back`: a back button before it). */
+const group = (title: string, rows: Kids, back?: () => void) => h("section", { class: "group" },
+  title || back ? h("h3", {}, back ? iconButton(ArrowLeft, "Back", back) : null, title) : null, h("div", { class: "card" }, ...rows));
+/** An on/off switch. */
+const toggle = (name: string, on: boolean, set: (on: boolean) => void) =>
+  h("input", { type: "checkbox", role: "switch", class: "toggle", "aria-label": name, checked: on, onchange: (e: Event) => set((e.target as HTMLInputElement).checked) });
+
 document.addEventListener("click", (e) => { // a click elsewhere closes open menus
   for (const m of document.querySelectorAll<HTMLDetailsElement>("details.menu[open]")) if (!m.contains(e.target as Node)) m.open = false;
 });
 
 /** A dialog; `build` fills it and gets `close(value)`. -> the value (null if dismissed). */
-function modal<T>(title: string, build: (body: HTMLElement, close: (v: T | null) => void) => void, size: "" | "wide" | "history" = ""): Promise<T | null> {
+function modal<T>(title: string, build: (body: HTMLElement, close: (v: T | null) => void) => void, size: "" | "history" | "settings" | "prompt" = ""): Promise<T | null> {
   return new Promise((resolve) => {
     const d = h("dialog", { class: size });
     const body = h("div", { class: "body", tabindex: 0 }); // focusable: a long body scrolls with the keyboard too
@@ -110,7 +140,9 @@ function modal<T>(title: string, build: (body: HTMLElement, close: (v: T | null)
       if (d.contains($("toasts"))) ([...document.querySelectorAll("dialog[open]")].filter((x) => x !== d).pop() ?? document.body).append($("toasts"));
       d.close(); d.remove(); resolve(v);
     };
-    d.append(h("header", {}, h("h2", {}, title), h("button", { class: "ghost", "aria-label": "Close", onclick: () => close(null) }, "✕")), body);
+    d.append(h("header", {}, h("h2", {}, title), iconButton(X, "Close", () => close(null))), body);
+    if (size === "prompt") d.setAttribute("aria-label", title);
+    d.addEventListener("click", (e) => { if (e.target === d) close(null); }); // the dark around it
     d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
     document.body.append(d);
     build(body, close);
@@ -123,7 +155,7 @@ function ask(title: string, label: string, opts: { type?: string; value?: string
     const input = h("input", { type: opts.type ?? "text", value: opts.value ?? "", autocomplete: "off", dir: "auto", placeholder: opts.placeholder ?? "" });
     const form = h("form", { onsubmit: (e: Event) => { e.preventDefault(); close(input.value.trim()); } },
       h("label", {}, label, input), opts.hint ? h("p", { class: "hint" }, opts.hint) : null,
-      h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: () => close(null) }, "Cancel"), h("button", { type: "submit" }, opts.ok ?? "OK")));
+      h("div", { class: "row end" }, h("button", { type: "submit", class: "cta" }, opts.ok ?? "Continue"), h("button", { type: "button", onclick: () => close(null) }, "Cancel")));
     body.append(form);
     window.setTimeout(() => input.focus(), 0);
   });
@@ -132,8 +164,8 @@ function ask(title: string, label: string, opts: { type?: string; value?: string
 async function confirmBox(title: string, text: string, ok: string, danger = false): Promise<boolean> {
   return !!(await modal<boolean>(title, (body, close) => {
     body.append(h("p", {}, text), h("div", { class: "row end" },
-      h("button", { class: "ghost", onclick: () => close(false) }, "Cancel"),
-      h("button", { class: danger ? "danger" : "", onclick: () => close(true) }, ok)));
+      h("button", { class: danger ? "danger" : "cta", onclick: () => close(true) }, ok),
+      h("button", { onclick: () => close(false) }, "Cancel")));
   }));
 }
 
@@ -254,6 +286,7 @@ function renderMarkdown(text: string): HTMLElement {
         else if (/^https?:/i.test(href)) { c.setAttribute("target", "_blank"); c.setAttribute("rel", "noopener noreferrer"); }
       }
       if (c.tagName === "INPUT" && c.getAttribute("type") !== "checkbox") { c.remove(); continue; }
+      if (c.tagName === "INPUT") c.setAttribute("aria-label", c.hasAttribute("checked") ? "Done" : "Not done");
       if (c.tagName === "IMG") { c.setAttribute("data-src", c.getAttribute("src") ?? ""); c.removeAttribute("src"); } // loaded only from the vault, below
       if (BLOCKS.has(c.tagName)) c.setAttribute("dir", "auto");
       // a table's cells (a list's items) carry their own dir, which dir="auto" on the table skips: take its first letter instead
@@ -370,10 +403,15 @@ function applyTheme(): void {
 type State = "checking" | "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error" | "busy";
 /** The sync state in a few words: the same in the pill, Settings and Sync activity. */
 const STATUS_TEXT: Record<State, string> = {
-  checking: "Checking…", synced: "Synced", syncing: "Syncing…", offline: "Offline", paused: "Sync paused", "not set up": "Not set up",
-  waiting: "Waiting to be let in", removed: "You were removed", error: "Sync problem", busy: "Open in another tab",
+  checking: "↻ Checking…", synced: "✓ Synced", syncing: "↻ Syncing…", offline: "Offline", paused: "Sync paused", "not set up": "Not set up",
+  waiting: "Waiting to be let in", removed: "You were removed", error: "⚠ Sync problem", busy: "Open in another tab",
 };
 type Door = "host" | "join" | "backup";
+/** Demo mode: who this tab plays (?demo=bob), kept in the address. */
+const PERSON = DEMO ? new URLSearchParams(location.search).get("demo") ?? "" : "";
+const DEMO_Q = DEMO ? `demo${PERSON && `=${encodeURIComponent(PERSON)}`}` : "";
+/** Characters Obsidian does not take in a file name. */
+const BAD_NAME = /[\\/:*?"<>|]/;
 
 // ------------------------------------------------------------------ the app
 class App {
@@ -419,16 +457,25 @@ class App {
   private typed = 0;
   private lastJoinTry = 0;
   private blobs: string[] = [];
-  private filter = "";
+  /** The left sidebar's tab. */
+  private sideTab: "files" | "search" = "files";
+  private query = "";
 
   async start(): Promise<void> {
     applyTheme();
     void navigator.storage.persist?.(); // ask the browser not to clear the vault when space runs low
     $("status").addEventListener("click", (e) => this.clickStatus(e));
+    $("menu").append(icon(PanelLeft));
     $("menu").addEventListener("click", () => this.drawer(!document.body.classList.contains("drawer")));
+    $("right-toggle").append(icon(PanelRight));
+    $("right-toggle").addEventListener("click", () => (this.closeActivity ? this.closeActivity() : this.openActivity()));
+    $("tab-close").append(icon(X));
+    $("tab-close").addEventListener("click", () => void this.saveNow().then(() => { this.open = null; this.editor = null; this.welcome(); void this.refreshTree(); }));
+    document.body.classList.toggle("left-closed", localStorage.getItem("tgsync-web/left") === "0");
     document.addEventListener("keydown", (e) => {
       this.typed = Date.now();
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyN" && this.host?.cfg()) { e.preventDefault(); void this.newNote(); return; } // Ctrl+N belongs to the browser
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === "KeyO" && this.host?.cfg() && !document.querySelector("dialog[open]")) { e.preventDefault(); void this.quickSwitcher(); return; }
       if (e.key !== "Escape") return;
       const open = document.querySelector<HTMLDetailsElement>("details.menu[open]");
       if (open) { open.open = false; open.querySelector("summary")?.focus(); return; } // Esc closes a menu, back on its button
@@ -455,47 +502,37 @@ class App {
   }
 
   // ---------------------------------------------------------------- vaults in this browser, and the 3 doors
-  /** The vaults in this browser and the 3 doors (start, join, key backup); with `door`, that door's page.
-   *  `name`: a vault here that was never set up, filled in on the door pages. */
+  /** The vault chooser, as Obsidian's: the vaults left, "Set up syncing" (the plugin's rows) right; with `door`, that way's
+   *  rows. `name`: a vault here that was never set up, filled in. */
   async home(door: Door | null = null, name = "", link: { code: string; name: string } | null = null): Promise<void> {
     await this.closeVault();
     document.title = "tgsync web";
-    $("vault-name").textContent = "tgsync web";
-    document.getElementById("vault-menu")?.remove();
-    $("actions").replaceChildren(h("button", { onclick: () => void this.settingsDialog() }, icon(Settings), "Settings"));
-    $("status").textContent = "";
-    $("side").replaceChildren();
-    document.body.classList.add("no-side");
+    document.body.classList.add("no-vault");
     this.drawer(false);
-    if (door) { await this.doorPage(door, name, link); return; }
+    for (const id of ["ribbon", "side-tabs", "side", "profile", "sync-items"]) $(id).replaceChildren();
+    $("status").textContent = "";
     const names = await vaultNames();
-    const open = (d: Door, title: string, text: string) => h("button", { class: "door", onclick: () => void this.home(d, name) },
-      h("span", { class: "door-title" }, title), h("span", { class: "door-text" }, text));
-    $("view").replaceChildren(h("div", { class: "page home" },
-      h("h1", {}, names.length ? "Your vaults" : "Notes you share through Telegram"),
-      h("p", { class: "lead" }, "A vault is a folder of notes. It lives in this browser and syncs, end-to-end encrypted, through a private Telegram group with your friends."),
-      DEMO ? h("p", { class: "note" }, "Demo mode: groups live in this browser, not on Telegram. To play a second person, open a second tab, pick a door and open “Use another account”.") : null,
-      names.length ? h("ul", { class: "vaults" }, ...names.map((n) => {
+    const pane = h("div", { class: "vault-pane" });
+    $("view").replaceChildren(h("div", { class: "starter" },
+      names.length ? h("ul", { class: "vaults", "aria-label": "Vaults" }, ...names.map((n) => {
         const seen = JSON.parse(localStorage.getItem(`tgsync-web/seen/${n}`) ?? "null") as { files: number; at: number } | null;
         return h("li", {}, h("button", { class: "cover", onclick: () => this.openVault(n) }, h("span", { class: "cover-name", dir: "auto" }, n),
-          h("span", { class: "cover-facts" }, seen ? `${seen.files} ${seen.files === 1 ? "file" : "files"}` : "Not synced yet", seen ? h("span", {}, "synced ", time(seen.at)) : null)));
-      })) : null,
-      h("h2", { class: "start" }, name ? `Set up ${name}` : names.length ? "Another vault" : "Start here"),
-      h("div", { class: "doors" },
-        open("host", "Start a new vault", "You own it: it gets a private Telegram group, and you decide who joins."),
-        open("join", "Join with an invite", "A member sent you an invite."),
-        open("backup", "I have a key backup", "This browser lost your vaults, or this is a new device: the backup brings them back.")),
-    ));
+          h("span", { class: "hint" }, seen ? `${seen.files} ${seen.files === 1 ? "file" : "files"} · synced ` : "Not synced yet", seen ? time(seen.at) : null)),
+          menu(icon(EllipsisVertical), `More options: ${n}`, [h("button", { class: "danger", onclick: () => void busy(null, () => this.forget(n)) }, icon(Trash), "Remove from this browser")]));
+      })) : null, pane));
+    if (door) { this.setUp(pane, door, name, link, names); return; }
+    const way = (d: Door, title: string, button: string, cls = "") => row(title, "", h("button", { class: cls, onclick: () => void this.home(d, name) }, button));
+    pane.replaceChildren(h("h1", {}, "tgsync"), group(name ? `Set up syncing: ${name}` : "Set up syncing", [
+      way("join", "I have an invite", "Join a vault", "cta"), way("host", "Start a new vault", "Start a vault"), way("backup", "I have a key backup", "Restore keys")]));
   }
 
-  /** One door's page: what it needs, then one button that logs in (if needed) and starts, joins or restores. */
-  private async doorPage(door: Door, preset: string, link: { code: string; name: string } | null = null): Promise<void> {
-    const names = await vaultNames();
-    let account = "";
+  /** One way to set up syncing, in the plugin's rows. Steps already done are not shown. */
+  private setUp(pane: HTMLElement, door: Door, preset: string, link: { code: string; name: string } | null, names: string[]): void {
+    const account = DEMO ? PERSON || (door === "join" ? "friend" : "") : ""; // demo: who joins in a second tab is someone else
     // who would log in, before any vault is made (no folder: nothing to read)
-    const probe = () => new VaultSetup("", { cfg: () => null } as unknown as VaultHost, () => account);
+    const s = this.setup = new VaultSetup("", { cfg: () => null } as unknown as VaultHost, () => account);
     const free = (base: string) => { for (let i = 1; ; i++) { const n = i === 1 ? base : `${base} ${i}`; if (!names.includes(n)) return n; } };
-    const nameIn = h("input", { value: preset, placeholder: "for example Team notes", maxlength: 60, dir: "auto", "aria-label": "Vault name" });
+    const nameIn = h("input", { value: preset, maxlength: 60, dir: "auto", "aria-label": "Vault name" });
     const checkName = () => {
       const n = nameIn.value.trim();
       if (!n) { nameIn.focus(); throw new Error("Give the vault a name."); }
@@ -503,70 +540,47 @@ class App {
       if (n !== preset && names.includes(n)) throw new Error(`A vault named ${n} is already in this browser. Pick another name.`);
       return n;
     };
-    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite link here", spellcheck: false, "aria-label": "Invite" });
-    const apiId = h("input", { inputmode: "numeric", placeholder: "api_id", "aria-label": "API id" });
-    const apiHash = h("input", { placeholder: "api_hash", autocomplete: "off", "aria-label": "API hash" });
-    const picked: File[] = [];
-    const pickNote = h("span", { class: "hint" }, "Optional: an Obsidian vault, say. You can also bring notes in later.");
-    const pick = h("button", { class: "quiet", onclick: () => {
-      const i = h("input", { type: "file", multiple: true });
-      i.webkitdirectory = true;
-      i.addEventListener("change", () => { picked.splice(0, picked.length, ...(i.files ?? [])); pickNote.textContent = `${picked.length} files picked: the vault's first upload.`; });
-      i.click();
-    } }, "Import a folder");
-    const backup = h("textarea", { rows: 3, placeholder: "-----BEGIN AGE ENCRYPTED FILE-----", spellcheck: false, "aria-label": "Key backup" });
-    const backupFile = h("input", { type: "file", accept: ".txt,text/plain", "aria-label": "Key backup file", onchange: async () => {
-      const f = backupFile.files?.[0];
-      if (f) backup.value = await f.text();
-    } });
-    const pw = h("input", { type: "password", autocomplete: "current-password", placeholder: "Its password", "aria-label": "Backup password" });
-    const keyBox = h("div", {});
-    const login = h("div", { class: "row" });
-    const verb = { host: "start", join: "join", backup: "restore" }[door];
     // joining: no name to invent; the vault's own (from the link), made unique in this browser
     const joinAs = (got: { name: string }) => preset || free(got.name.replace(/[/\\:*?"<>|]/g, " ").replace(/^[\s.]+/, "").trim().slice(0, 50) || "Shared vault");
-    const go = h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => {
-      const got = link ?? readInvite(invite.value);
+    const invite = h("input", { value: link?.code ?? "", spellcheck: false, autocomplete: "off", "aria-label": "Invite link" });
+    const apiId = h("input", { inputmode: "numeric", "aria-label": "Telegram API id" });
+    const apiHash = h("input", { autocomplete: "off", "aria-label": "Telegram API hash" });
+    const backup = h("textarea", { rows: 4, spellcheck: false, "aria-label": "Key backup" });
+    const pw = h("input", { type: "password", autocomplete: "current-password", "aria-label": "Password" });
+    const picked: File[] = [];
+    const act = (text: string, cls: string, fn: () => Promise<unknown>, off = false) =>
+      h("button", { class: cls, disabled: off, onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, fn) }, text);
+    const go = () => {
+      const got = link && invite.value.trim() === link.code ? link : readInvite(invite.value);
       if (door === "join") nameIn.value = joinAs(got);
-      return this.doorAction(door, {
-      account, checkName, invite: door === "join" ? got.code : invite.value, apiId: apiId.value, apiHash: apiHash.value, picked, backup: backup.value, password: pw.value, hereAlready: names.length > 0,
-    }); }) });
-    const draw = () => { // the parts that depend on the account: logged in? an API key needed?
-      const s = probe(), inNow = s.loggedIn();
-      go.textContent = inNow ? verb[0].toUpperCase() + verb.slice(1) : `Log in and ${verb}`;
-      keyBox.replaceChildren(...(door === "host" && !DEMO && s.needsApiKey() ? [
-        h("label", {}, "Your Telegram API key", h("div", { class: "row" }, apiId, apiHash)),
-        h("p", { class: "hint" }, "Needed once in this browser. Get it at my.telegram.org: API development tools, create an app (any name).")] : []));
-      login.replaceChildren(...(DEMO || !inNow ? [] : [
-        h("span", { class: "grow hint", dir: "auto" }, `Logged in as ${localStorage.getItem(meKey(s.profile())) ?? "your Telegram account"}`),
-        h("button", { class: "quiet", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-          if (!(await confirmBox("Log out", "Log out of Telegram in this browser? Syncing stops until you log in again.", "Log out"))) return;
-          await this.logOut(s.profile());
-          draw();
-        }) }, "Log out")]));
+      return this.doorAction(door, { account, checkName, invite: got.code, apiId: apiId.value, apiHash: apiHash.value, picked, backup: backup.value, password: pw.value, hereAlready: names.length > 0 });
     };
-    const other = h("details", { class: "more" }, h("summary", {}, "Use another account"),
-      h("label", {}, "Account name. Each name keeps its own Telegram login in this browser; empty is the usual one.",
-        h("input", { placeholder: "for example work", onchange: (e: Event) => { account = (e.target as HTMLInputElement).value.trim(); draw(); } })));
+    const wide = (r: HTMLElement) => { r.classList.add("wide"); return r; };
+    const draw = () => {
+      const rows: Kids = [];
+      if (door === "join") rows.push(wide(row("Invite link", "", invite, act("Join", "cta", go))),
+        link && row("Open in Obsidian", "", h("a", { class: "button", href: `obsidian://tgsync?${new URLSearchParams({ invite: link.code, name: link.name })}` }, "Open")));
+      else if (door === "backup") rows.push(wide(row("Key backup", "", backup)), wide(row("Password", "", pw, act("Restore", "cta", go))));
+      else {
+        rows.push(row("Vault name", "", nameIn), row("Open folder as vault", picked.length ? `${picked.length} files picked.` : "", h("button", { onclick: () => {
+          const i = h("input", { type: "file", multiple: true });
+          i.webkitdirectory = true;
+          i.addEventListener("change", () => { picked.splice(0, picked.length, ...(i.files ?? [])); draw(); });
+          i.click();
+        } }, "Open")));
+        let n = 0;
+        if (!s.loggedIn()) {
+          if (s.needsApiKey()) rows.push(row(`${++n}. Get a Telegram API key (once)`, "", h("button", { onclick: () => window.open("https://my.telegram.org/apps", "_blank", "noopener,noreferrer") }, "Open my.telegram.org")),
+            row("Telegram API id", "", apiId), row("Telegram API hash", "", apiHash));
+          rows.push(row(`${++n}. Log in to Telegram`, "", act("Log in", "cta", async () => { await this.logIn({ invite: "", apiId: apiId.value, apiHash: apiHash.value }); toast("Logged in."); draw(); })));
+        }
+        rows.push(row(`${++n}. Start syncing`, "", act("Start", s.loggedIn() ? "cta" : "", go, !s.loggedIn())));
+      }
+      const title = { host: "Start a new vault", join: "Join a vault", backup: "Restore keys from a backup" }[door];
+      pane.replaceChildren(h("h1", {}, "tgsync"), group(title, rows, () => void this.home(null, preset)));
+    };
     draw();
-    const nameField = h("label", {}, "Name in this browser", nameIn);
-    const page: Record<Door, [string, string, Node[]]> = {
-      host: ["Start a new vault", "You become its owner: it gets its own private Telegram group, and you decide who joins.",
-        [nameField, keyBox, h("div", { class: "tools-line" }, pick, pickNote)]],
-      join: link ? [`Join ${joinAs(link)}`, "You were invited. Ask to join: one of the vault's admins then lets you in.",
-        [h("p", { class: "hint" }, "Using the Obsidian app? ", h("a", { href: `obsidian://tgsync?${new URLSearchParams({ invite: link.code, name: link.name })}` }, "Open in Obsidian"), " instead.")]]
-        : ["Join with an invite", "Paste the invite link a member sent you. One of the vault's admins then lets you in.",
-        [h("label", {}, "Invite", invite)]],
-      backup: ["I have a key backup", "Your vaults come back by name, with your old rights: no one has to let you in. Stop using the old device if you still have it.",
-        [h("label", {}, "Key backup (the file, or its text)", backupFile, backup), h("label", {}, "Its password", pw)]],
-    };
-    const [title, intro, fields] = page[door];
-    $("view").replaceChildren(h("div", { class: "page door-page" },
-      h("button", { class: "quiet back", onclick: () => void this.home(null, preset) }, "Back"),
-      h("h1", {}, title),
-      h("p", { class: "hint" }, intro),
-      h("div", { class: "panel" }, ...fields, login, h("div", { class: "row end" }, go), other)));
-    (door === "backup" ? backupFile : door === "join" ? (link ? go : invite) : nameIn).focus();
+    (door === "backup" ? backup : door === "join" ? invite : nameIn).focus();
   }
 
   /** A door's button: log in if needed, then start, join or restore. The vault appears only if it works. */
@@ -579,7 +593,7 @@ class App {
         await this.setup.create();
         if (d.picked.length) await this.importFiles(d.picked, true);
       });
-      toast("Vault started. Invite people with the Invite button.");
+      toast("Vault started.");
       return;
     }
     if (door === "join") {
@@ -628,14 +642,13 @@ class App {
   drawer(open: boolean): void {
     document.body.classList.toggle("drawer", open);
     $("menu").setAttribute("aria-expanded", String(open));
-    $("menu").textContent = open ? "✕" : "☰";
   }
 
   async openVault(name: string): Promise<void> {
     await this.closeVault();
     this.vault = name;
     localStorage.setItem(LAST, name);
-    history.replaceState(null, "", `?${DEMO ? "demo&" : ""}vault=${encodeURIComponent(name)}`);
+    history.replaceState(null, "", `?${DEMO ? `${DEMO_Q}&` : ""}vault=${encodeURIComponent(name)}`);
     this.settings = loadSettings(name);
     const host = this.host = new VaultHost(name);
     await host.load();
@@ -648,7 +661,6 @@ class App {
     host.files.move = async (from, to) => { await move(from, to); if (host === this.host && this.open?.path === from) this.open.path = to; };
     this.setup = new VaultSetup(name, this.host, () => this.settings.account);
     if (!this.host.cfg() && !this.setup.isWaiting()) { await this.home(null, name); return; } // never set up: the doors, its name filled in
-    $("vault-name").textContent = name;
     document.title = `${name} · tgsync web`;
     try { this.activity = JSON.parse(dec.decode(await host.files.read(LOG_FILE))) as [number, string][]; } catch { /* none yet */ }
     this.show("checking");
@@ -676,7 +688,11 @@ class App {
     this.lastError = this.told = "";
     this.seen.clear();
     this.histories.clear();
-    this.filter = ""; // a search belongs to the vault it was typed in
+    this.query = ""; // a search belongs to the vault it was typed in
+    this.sideTab = "files";
+    this.closeActivity?.();
+    $("meta").replaceChildren();
+    $("words").textContent = "";
   }
 
   saveSettings(): void { if (this.vault) localStorage.setItem(settingsKey(this.vault), JSON.stringify(this.settings)); }
@@ -684,67 +700,63 @@ class App {
   /** Set up: the workspace. Not yet: join or start. */
   async render(): Promise<void> {
     if (!this.host) return;
-    const inside = this.inside();
-    document.body.classList.toggle("no-side", !inside);
-    this.renderActions();
-    if (!inside) { $("side").replaceChildren(); await this.renderSetup(); return; }
+    await this.shell();
+    if (!this.inside()) { $("side").replaceChildren(); this.tab("tgsync"); await this.renderSetup(); return; }
     await this.refreshTree();
     if (this.open) await this.openFile(this.open.path, this.open.mode);
     else this.welcome();
   }
 
-  private renderActions(): void {
-    const set = !!this.host?.cfg();
-    const b = (ic: IconNode, text: string, fn: () => void, extra: Node | null = null) => h("button", { onclick: () => { this.drawer(false); fn(); } }, icon(ic), text, extra);
-    const n = this.pending.length;
-    const items = [set && b(RefreshCw, "Sync now", () => void this.sync(true)),
-        set && (this.paused ? b(CirclePlay, "Resume", () => this.resume()) : b(Pause, "Pause", () => this.pause())),
-        set && b(History, "Version history", () => void this.historyDialog()),
-        set && b(Activity, "Sync activity", () => void this.activityDialog()),
-        b(Settings, "Settings", () => void this.settingsDialog(), n ? h("span", { class: "badge" }, String(n)) : null),
-        b(Library, "All vaults", () => void this.home())].filter((x): x is HTMLButtonElement => !!x);
-    document.getElementById("vault-menu")?.remove();
-    if (!set) { $("actions").replaceChildren(...items); return; }
-    // a working vault: everything about the vault sits in one menu under its name, the files get the room;
-    // inviting is the one thing kept in sight, and a request to join shows above the files
-    $("actions").replaceChildren(h("button", { class: "invite", onclick: () => { this.drawer(false); void this.inviteDialog(); } }, icon(Users), "Invite"));
-    this.renderAsks();
-    const m = menu(h("span", { class: "vm" }, h("span", { class: "vm-name", dir: "auto" }, this.vault ?? ""), n ? h("span", { class: "badge" }, String(n)) : null, icon(ChevronsUpDown)),
-      `${this.vault}${n ? ` ${n}` : ""}: vault menu`, [...items.slice(0, -1), "-", items[items.length - 1]]);
+  /** The window around the note, as Obsidian's: ribbon, sidebar tabs, the vault's name and Settings, the status bar's menu. */
+  private async shell(): Promise<void> {
+    document.body.classList.remove("no-vault");
+    const names = await vaultNames(), set = this.inside();
+    $("ribbon").replaceChildren(
+      iconButton(PanelLeft, "Toggle left sidebar", () => localStorage.setItem("tgsync-web/left", document.body.classList.toggle("left-closed") ? "0" : "1")),
+      ...(set ? [iconButton(FileSearch, "Open quick switcher", () => void this.quickSwitcher())] : []),
+      iconButton(RefreshCw, "Sync now", () => { this.drawer(false); void this.sync(true); }));
+    const side = (t: "files" | "search", ic: IconNode, label: string) => iconButton(ic, label, () => { this.sideTab = t; void this.shell().then(() => this.refreshTree(true)); }, { "aria-pressed": String(this.sideTab === t) });
+    $("side-tabs").replaceChildren(...(set ? [side("files", Files, "Files"), side("search", Search, "Search")] : []));
+    const m = menu(h("span", { class: "vm" }, icon(ChevronsUpDown), h("span", { id: "vault-name", dir: "auto" }, this.vault ?? "")), `${this.vault}: switch vault`, [
+      ...names.filter((n) => n !== this.vault).map((n) => h("button", { dir: "auto", onclick: () => void this.openVault(n) }, icon(Vault), n)), "-",
+      h("button", { onclick: () => void this.home() }, "Manage vaults…")]);
     m.id = "vault-menu";
-    $("vault-name").after(m);
+    $("profile").replaceChildren(m, iconButton(Settings, "Settings", () => { this.drawer(false); void this.settingsDialog(); }));
+    this.renderActions();
   }
 
-  /** "bob (code) asks to join: Let in…", for admins, above the files. */
-  private renderAsks(): void {
-    const r = this.pending[0];
-    if (!r || !this.host?.cfg()) { $("asks").replaceChildren(); return; }
-    $("asks").replaceChildren(h("div", { class: "ask", role: "status" },
-      h("p", { dir: "auto" }, h("strong", {}, r.fromMe ? `Your device (${r.code})` : named(r.name, r.code)), " asks to join.", this.pending.length > 1 ? ` ${this.pending.length - 1} more in Settings.` : ""),
-      h("button", { onclick: () => { this.drawer(false); void this.askAccept(r); } }, "Let in…")));
+  /** The status bar's menu, as the plugin's: pause, version history, sync activity, settings. */
+  private renderActions(): void {
+    const b = (ic: IconNode, text: string, fn: () => unknown) => h("button", { onclick: () => { ($("sync-menu") as HTMLDetailsElement).open = false; this.drawer(false); fn(); } }, icon(ic), text);
+    $("sync-items").replaceChildren(...(this.inside() ? [this.paused ? b(CirclePlay, "Resume", () => this.resume()) : b(Pause, "Pause", () => this.pause()),
+      b(History, "Version history", () => this.historyDialog(this.open?.path)), // no open file: the whole vault
+      b(Activity, "Sync activity", () => this.openActivity())] : []), b(Settings, "Sync settings", () => this.settingsDialog()));
   }
+
+  /** The tab's title. */
+  private tab(name: string): void { $("tab-name").textContent = name; $("tab-close").hidden = !this.open; }
 
   /** The invite: a link, and a QR code for a phone's camera. */
   async inviteDialog(): Promise<void> {
     await this.showText("Invite", this.setup.invite().then((code) => inviteLink(code, this.vault ?? "", `${location.origin}${location.pathname}${DEMO ? "?demo" : ""}`)),
-      { qr: true, hint: DEMO ? "Demo invite: it works only in this browser, in another tab." : "" });
+      true);
   }
 
   // ---------------------------------------------------------------- setup: join or start
   private prompts(): LoginPrompts {
     const need = (v: string | null) => { if (v === null || v === "") throw new Error("Login cancelled."); return v; };
     return {
-      phone: async () => need(await ask("Log in to Telegram", "Phone number, with country code", { hint: "Telegram sends a login code to this number.", placeholder: "+98 912 345 6789", type: "tel", ok: "Send code" })),
-      code: async (where) => need(await ask("Log in to Telegram", "Login code", { hint: where, ok: "Log in" })),
-      password: async () => need(await ask("Log in to Telegram", "Two-step verification password", { type: "password", ok: "Log in" })),
+      phone: async () => need(await ask("Log in to Telegram", "Phone number with country code, like +491701234567.", { type: "tel" })),
+      code: async (where) => need(await ask("Log in to Telegram", `Login code. ${where}.`)),
+      password: async () => need(await ask("Log in to Telegram", "Two-step verification password.", { type: "password" })),
       // a touch screen is likely the phone itself, which cannot scan its own screen: the number there
       ...(matchMedia("(pointer: coarse)").matches ? {} : { qr: () => {
         let pick!: () => void, cancel!: (e: Error) => void, close!: (v: null) => void, done = false;
         const phone = new Promise<void>((ok, no) => { pick = ok; cancel = no; });
-        const box = h("div", { class: "qr" }, "Getting a code from Telegram…");
+        const box = h("div", { class: "qr" }, "Loading…");
         void modal<"phone">("Log in to Telegram", (body, c) => {
           close = c;
-          body.append(h("p", {}, QR_HOW), box, h("div", { class: "row end" }, h("button", { class: "ghost", onclick: () => c("phone") }, "Use phone number instead")));
+          body.append(h("p", {}, QR_HOW), box, h("div", { class: "row end" }, h("button", { onclick: () => c("phone") }, "Use phone number instead")));
         }).then((v) => (v === "phone" ? pick() : done ? undefined : cancel(new Error("Login cancelled."))));
         return { show: (url: string) => box.replaceChildren(qrCanvas(h("canvas"), url)), phone, close: () => { done = true; close(null); } };
       } }),
@@ -757,14 +769,8 @@ class App {
     const waiting = await this.setup.waiting();
     if (waiting) {
       this.show("waiting");
-      $("view").replaceChildren(h("div", { class: "page" },
-        h("h1", {}, "Waiting to be let in"),
-        h("p", {}, "Your code:"),
-        h("p", { class: "code" }, waiting.code),
-        h("div", { class: "row" },
-          h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => this.sync(true)) }, "Check now"),
-          h("button", { class: "ghost", onclick: async () => { this.setup.cancelJoin(); await this.render(); } }, "Cancel")),
-      ));
+      $("view").replaceChildren(h("div", { class: "setup" }, group("Waiting to be let in", [
+        row(h("span", {}, "Your code: ", h("span", { class: "code" }, waiting.code)), "", h("button", { onclick: async () => { this.setup.cancelJoin(); await this.render(); } }, "Cancel"))])));
       return;
     }
     if (this.state === "removed") { this.removedPage(); return; }
@@ -774,11 +780,9 @@ class App {
   /** Removed from this vault: ask to come back, or stop syncing it here (the files stay). */
   private removedPage(): void {
     const act = (text: string, cls: string, fn: () => Promise<unknown>) => h("button", { class: cls, onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, fn) }, text);
-    $("view").replaceChildren(h("div", { class: "page" },
-      h("h1", {}, "You were removed from this vault"),
-      h("div", { class: "row" },
-        act("Ask to join again", "", async () => { this.show((await this.setup.rejoin()) ? "waiting" : "checking"); await this.render(); this.autoSync(); }),
-        act("Start over", "quiet", () => this.disconnect()))));
+    $("view").replaceChildren(h("div", { class: "setup" }, group("You were removed from this vault", [row("", "",
+      act("Ask to join again", "cta", async () => { this.show((await this.setup.rejoin()) ? "waiting" : "checking"); await this.render(); this.autoSync(); }),
+      act("Start over", "", () => this.disconnect()))])));
   }
 
   /** This vault stops syncing here; its files stay. */
@@ -795,15 +799,16 @@ class App {
     await this.render();
   }
 
-  /** Delete the open vault and its files from this browser, then go home. */
-  private async forget(): Promise<void> {
-    const name = this.vault!;
-    await this.closeVault();
-    const root = await navigator.storage.getDirectory();
-    await (await root.getDirectoryHandle(VAULTS_DIR)).removeEntry(name, { recursive: true });
-    localStorage.removeItem(settingsKey(name));
-    localStorage.removeItem(LAST);
-    history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  /** Delete vault `name` and its files from this browser. */
+  private async forget(name: string): Promise<void> {
+    if (!(await confirmBox("Remove vault", `Delete "${name}" and its files from this browser? Synced files stay in the Telegram group and on other devices. This cannot be undone here.`, "Delete", true))) return;
+    (await tabLock(name))(); // open in another tab: not now
+    const host = new VaultHost(name), setup = new VaultSetup(name, host);
+    if (await host.load()) await setup.leave(); else setup.cancelJoin();
+    await (await (await navigator.storage.getDirectory()).getDirectoryHandle(VAULTS_DIR)).removeEntry(name, { recursive: true });
+    for (const k of [settingsKey(name), `tgsync-web/seen/${name}`]) localStorage.removeItem(k);
+    if (localStorage.getItem(LAST) === name) localStorage.removeItem(LAST);
+    history.replaceState(null, "", location.pathname + (DEMO ? `?${DEMO_Q}` : ""));
     await this.home();
   }
 
@@ -812,7 +817,7 @@ class App {
     if (this.setup.needsApiKey() && !own) {
       let inv;
       try { inv = decodeInvite(k.invite.trim()); } catch {
-        throw new Error("Logging in needs a Telegram API key. Starting a vault? Enter your API id and hash above. Joining? Use Join with an invite: the invite brings the key.");
+        throw new Error("Logging in needs a Telegram API key. Starting a vault? Enter your Telegram API id and hash. Joining? Use I have an invite: the invite brings the key.");
       }
       if (isSandboxLink(inv.link)) throw new Error("This is a demo invite: it works only in the browser that made it. Open it in another tab of that browser, with ?demo in the address.");
       if (!inv.api) throw new Error("This invite has no API key (made by an older tgsync). Ask the member for a new invite.");
@@ -855,57 +860,65 @@ class App {
     return out;
   }
 
-  async refreshTree(): Promise<void> {
-    if (!this.host?.cfg()) return;
+  /** The left sidebar: the files, or the search (which stays as it is unless `redraw`). */
+  async refreshTree(redraw = false): Promise<void> {
+    if (!this.host?.cfg() || !this.inside()) return;
     allPaths = await this.listFiles();
+    if (this.sideTab === "search") { if (redraw) this.drawSearch(); return; }
     const dirs = await this.listDirs();
-    const search = h("input", { type: "search", placeholder: "Search", "aria-label": "Search file names; Enter searches inside notes", title: "Enter searches inside notes too", value: this.filter, dir: "auto",
-      oninput: (e: Event) => { this.filter = (e.target as HTMLInputElement).value; void this.refreshTree().then(() => $("side").querySelector<HTMLInputElement>("input[type=search]")?.focus()); },
-      onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") void this.searchContents(this.filter); } });
-    const q = this.filter.trim().toLowerCase();
-    const tree = h("nav", { class: "tree", title: "" });
+    const tree = h("nav", { class: "tree", "aria-label": "Files" });
     this.dropTarget(tree, "");
-    if (q) {
-      for (const p of allPaths.filter((p) => p.toLowerCase().includes(q))) tree.append(this.fileItem(p, p));
-    } else {
-      const nodes = new Map<string, HTMLElement>([["", tree]]);
-      const holder = (d: string): HTMLElement => {
-        const had = nodes.get(d);
-        if (had) return had;
-        const det = h("details", { open: localStorage.getItem(`tgsync-web/open/${this.vault}/${d}`) === "1" }, h("summary", { title: d, dir: "auto", draggable: true,
-          ondragstart: (e: DragEvent) => { e.dataTransfer!.setData(DRAG, d); e.dataTransfer!.effectAllowed = "move"; } }, icon(Folder), baseName(d)));
-        this.dropTarget(det, d);
-        det.addEventListener("toggle", () => localStorage.setItem(`tgsync-web/open/${this.vault}/${d}`, det.open ? "1" : "0"));
-        nodes.set(d, det);
-        holder(dirOf(d)).append(det);
-        return det;
-      };
-      for (const d of dirs) holder(d);
-      for (const p of allPaths) holder(dirOf(p)).append(this.fileItem(p, baseName(p)));
-    }
-    if (!allPaths.length && !dirs.length && !q) tree.append(h("p", { class: "empty-tree" }, "No notes yet."));
-    if (q && !tree.children.length) tree.append(h("p", { class: "empty-tree" }, "No file names match."));
-    if (q) tree.append(h("button", { class: "file find-in", dir: "auto", onclick: () => { this.drawer(false); void this.searchContents(this.filter); } }, icon(Search), `Search inside notes for “${this.filter.trim()}”`));
-    $("side").replaceChildren(h("label", { class: "find" }, icon(Search), search),
-      h("div", { class: "side-tools" },
-        h("button", { class: "new", onclick: () => void this.newNote() }, icon(Plus), "New note"),
-        menu(icon(Ellipsis), "More: folders, import, export", [
-          h("button", { onclick: () => void this.newFolder() }, icon(FolderPlus), "New folder"),
-          "-",
-          h("button", { title: "An Obsidian vault, say", onclick: () => this.pickFiles(true) }, icon(FolderInput), "Import a folder"),
-          h("button", { title: "A .zip is unpacked", onclick: () => this.pickFiles(false) }, icon(FileUp), "Import files"),
-          h("button", { onclick: () => void busy(null, () => this.exportZip()) }, icon(Download), "Download as zip"),
-        ])),
-      tree);
+    const nodes = new Map<string, HTMLElement>([["", tree]]);
+    const holder = (d: string): HTMLElement => {
+      const had = nodes.get(d);
+      if (had) return had;
+      const det = h("details", { open: localStorage.getItem(`tgsync-web/open/${this.vault}/${d}`) === "1" }, h("summary", { title: d, dir: "auto", draggable: true,
+        ondragstart: (e: DragEvent) => { e.dataTransfer!.setData(DRAG, d); e.dataTransfer!.effectAllowed = "move"; },
+        oncontextmenu: (e: MouseEvent) => menuAt(e, [
+          h("button", { onclick: () => void this.newNote(d) }, icon(SquarePen), "New note"),
+          h("button", { onclick: () => void this.newFolder(d) }, icon(FolderPlus), "New folder"), "-",
+          h("button", { onclick: () => void this.moveDialog(d) }, icon(FolderOutput), "Move folder to…"),
+          h("button", { onclick: () => void this.rename(d) }, icon(TextCursorInput), "Rename…")]) }, baseName(d)));
+      this.dropTarget(det, d);
+      det.addEventListener("toggle", () => localStorage.setItem(`tgsync-web/open/${this.vault}/${d}`, det.open ? "1" : "0"));
+      nodes.set(d, det);
+      holder(dirOf(d)).append(det);
+      return det;
+    };
+    for (const d of dirs) holder(d); // folders before files, as Obsidian lists them
+    for (const p of allPaths) holder(dirOf(p)).append(this.fileItem(p));
+    $("side").replaceChildren(h("div", { class: "side-tools" },
+      iconButton(SquarePen, "New note", () => void this.newNote()),
+      iconButton(FolderPlus, "New folder", () => void this.newFolder()),
+      iconButton(ChevronsDownUp, "Collapse all", () => { for (const d of tree.querySelectorAll("details")) d.open = false; }),
+      menu(icon(Ellipsis), "More options: import, download", [
+        h("button", { onclick: () => this.pickFiles(true) }, icon(FolderInput), "Import a folder"),
+        h("button", { onclick: () => this.pickFiles(false) }, icon(FileUp), "Import files"),
+        h("button", { onclick: () => void busy(null, () => this.exportZip()) }, icon(Download), "Download as zip"),
+      ])), tree);
   }
 
-  private fileItem(path: string, label: string): HTMLElement {
-    const md = /\.md$/i.test(label);
-    const dot = label.lastIndexOf(".");
+  private fileItem(path: string): HTMLElement {
+    const label = baseName(path), md = /\.md$/i.test(label), dot = label.lastIndexOf(".");
     return h("button", { class: `file${this.open?.path === path ? " active" : ""}`, title: path, dir: "auto", draggable: true,
       ondragstart: (e: DragEvent) => { e.dataTransfer!.setData(DRAG, path); e.dataTransfer!.effectAllowed = "move"; },
+      oncontextmenu: (e: MouseEvent) => menuAt(e, this.fileMenu(path)),
       onclick: () => { this.drawer(false); void this.openFile(path); } },
-      icon(md ? FileText : IMG_EXT.test(label) ? Image : File), md ? label.slice(0, -3) : dot > 0 ? label.slice(0, dot) : label, !md && dot > 0 ? h("span", { class: "ext" }, label.slice(dot)) : null);
+      h("span", { class: "label" }, dot > 0 ? label.slice(0, dot) : label), !md && dot > 0 ? h("span", { class: "ext" }, label.slice(dot + 1)) : null);
+  }
+
+  /** What one can do with a file: its "…" menu, and a right click in the list. */
+  private fileMenu(path: string): (HTMLElement | "-")[] {
+    return [h("button", { onclick: () => void this.rename(path) }, icon(TextCursorInput), "Rename…"),
+      h("button", { onclick: () => void this.moveDialog(path) }, icon(FolderOutput), "Move file to…"), "-",
+      h("button", { onclick: () => void this.historyDialog(path) }, icon(History), "Open version history"), "-",
+      h("button", { class: "danger", onclick: () => void this.remove(path) }, icon(Trash), "Delete file")];
+  }
+
+  /** Open a file by name (Ctrl+O). */
+  private async quickSwitcher(): Promise<void> {
+    const p = await this.suggest(allPaths, "Find a note…");
+    if (p !== null) await this.openFile(p);
   }
 
   /** Ask the browser for files, or a whole folder, and copy them into the vault. */
@@ -949,32 +962,44 @@ class App {
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
-  private async searchContents(query: string): Promise<void> {
-    const q = query.trim().toLowerCase();
-    if (!q) return;
-    await this.saveNow();
-    const hits: HTMLElement[] = [];
-    for (const p of allPaths.filter(isText)) {
-      const lines = dec.decode(await this.host!.files.read(p)).split("\n").filter((l) => l.toLowerCase().includes(q));
-      if (lines.length || p.toLowerCase().includes(q)) {
-        hits.push(h("li", {}, h("button", { class: "link", dir: "auto", onclick: () => void this.openFile(p) }, p),
-          ...lines.slice(0, 3).map((l) => h("div", { class: "hint", dir: "auto" }, l.trim().slice(0, 160)))));
+  /** The search tab: file names and text, as one types. */
+  private drawSearch(): void {
+    const found = h("div", { class: "results", "aria-live": "polite" });
+    let timer = 0, asked = 0;
+    const run = async () => {
+      const mine = ++asked, q = this.query.trim().toLowerCase(), host = this.host;
+      if (!q || !host) { found.replaceChildren(); return; }
+      await this.saveNow();
+      const hits: HTMLElement[] = [];
+      for (const p of allPaths) {
+        const lines = isText(p) ? dec.decode(await host.files.read(p).catch(() => new Uint8Array())).split("\n").filter((l) => l.toLowerCase().includes(q)) : [];
+        if (mine !== asked) return; // typed on
+        if (!lines.length && !p.toLowerCase().includes(q)) continue;
+        const open = () => { this.drawer(false); void this.openFile(p); };
+        hits.push(h("div", { class: "result" }, h("button", { class: "file", title: p, dir: "auto", onclick: open }, h("span", { class: "label" }, p.replace(/\.md$/i, "")), h("span", { class: "count" }, String(lines.length))),
+          ...lines.slice(0, 3).map((l) => h("button", { class: "match", dir: "auto", onclick: open }, l.trim().slice(0, 160)))));
       }
-    }
-    this.open = null;
-    this.editor = null;
-    $("view").replaceChildren(h("div", { class: "page" }, h("h1", { dir: "auto" }, `Results for “${query.trim()}”`),
-      hits.length ? h("ul", { class: "list" }, ...hits) : h("p", {}, "Nothing found.")));
+      found.replaceChildren(h("p", { class: "hint" }, hits.length ? `${hits.length} ${hits.length === 1 ? "result" : "results"}` : "No matches found."), ...hits);
+    };
+    const box = h("input", { type: "search", placeholder: "Search…", "aria-label": "Search", value: this.query, dir: "auto", oninput: () => {
+      this.query = box.value;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void busy(null, run), 200);
+    } });
+    $("side").replaceChildren(h("label", { class: "find" }, icon(Search), box), found);
+    box.focus();
+    void busy(null, run);
   }
 
+  /** No file open, as Obsidian's empty tab. */
   private welcome(): void {
-    $("view").replaceChildren(h("div", { class: "page" },
-      h("h1", { dir: "auto" }, this.vault ?? ""),
-      h("p", { class: "hint" }, allPaths.length ? `${allPaths.length} ${allPaths.length === 1 ? "file" : "files"}. Open one from the list, or start a new note.` : "The vault is empty. Write the first note, or bring in notes you already have."),
-      h("div", { class: "tools-line" },
-        h("button", { onclick: () => void this.newNote() }, "New note"),
-        !allPaths.length && h("button", { class: "quiet", onclick: () => this.pickFiles(true) }, "Import a folder"),
-        h("button", { class: "quiet", onclick: () => void this.inviteDialog() }, "Invite people"))));
+    this.tab("New tab");
+    $("meta").replaceChildren();
+    $("words").textContent = "";
+    $("view").replaceChildren(h("div", { class: "empty" },
+      h("button", { class: "link", onclick: () => void this.newNote() }, "Create new note (Alt + N)"),
+      allPaths.length ? h("button", { class: "link", onclick: () => void this.quickSwitcher() }, "Go to file (Ctrl + O)")
+        : h("button", { class: "link", onclick: () => this.pickFiles(true) }, "Import a folder")));
   }
 
   private blobCache = new Map<string, Promise<string>>();
@@ -1003,14 +1028,7 @@ class App {
     this.freeBlobs();
     const bar = (extra: Kids) => h("div", { class: "filebar" },
       h("span", { class: "crumbs", dir: "auto", title: path }, dirOf(path) ? `${dirOf(path).replaceAll("/", " / ")} / ` : "", h("strong", {}, baseName(path).replace(/\.md$/i, ""))),
-      ...extra,
-      menu(icon(Ellipsis), "File: version history, rename, delete", [
-        h("button", { onclick: () => void this.historyDialog(path) }, icon(History), "Open version history"),
-        h("button", { onclick: () => void this.rename(path) }, icon(TextCursorInput), "Rename"),
-        h("button", { onclick: () => void this.moveDialog(path) }, icon(FolderOutput), "Move to folder"),
-        "-",
-        h("button", { class: "danger", onclick: () => void this.remove(path) }, icon(Trash), "Delete"),
-      ]));
+      ...extra, menu(icon(EllipsisVertical), "More options", this.fileMenu(path)));
     if (!isText(path)) {
       this.open = { path, base: "", dirty: false, mode };
       this.editor = null;
@@ -1022,6 +1040,8 @@ class App {
             : /^(mp4|webm|mov)$/.test(e) ? h("video", { src: url, controls: true, class: "media" })
               : h("p", {}, "No preview for this kind of file.");
       $("view").replaceChildren(bar([]), h("div", { class: "page" }, body, h("p", {}, h("a", { href: url, download: baseName(path) }, "Download"))));
+      this.tab(baseName(path));
+      this.showMeta();
       void this.refreshTree();
       return;
     }
@@ -1037,8 +1057,9 @@ class App {
           if (this.walk) { // typing on an older version: it becomes the newest, as a restore does
             const w = this.walk;
             this.walk = null;
-            document.querySelector(".filebar .meta")?.replaceChildren(`Editing version ${w.revs.length - w.i} of ${w.revs.length}`);
+            $("meta").replaceChildren(`Editing version ${w.revs.length - w.i} of ${w.revs.length}`);
           }
+          this.showWords(now);
           if (!this.open || now === this.open.base) return; // a sync put new text in: nothing typed
           this.open.dirty = true;
           window.clearTimeout(this.saveTimer);
@@ -1062,7 +1083,8 @@ class App {
       (ed as unknown as { cmView: EditorView }).cmView = view; // for web/e2e.mjs
       this.editor = view;
     }
-    const tabs = h("div", { class: "seg" }, ...(["edit", "preview"] as const).map((m) => h("button", { class: m === mode ? "on" : "", "aria-pressed": String(m === mode), onclick: () => { localStorage.setItem("tgsync-web/mode", m); void this.saveNow().then(() => this.openFile(path, m)); } }, icon(m === "edit" ? Pencil : Eye), m === "edit" ? "Edit" : "Preview")));
+    const other = mode === "edit" ? "preview" : "edit";
+    const flip = iconButton(mode === "edit" ? BookOpen : Pencil, mode === "edit" ? "Read" : "Edit", () => { localStorage.setItem("tgsync-web/mode", other); void this.saveNow().then(() => this.openFile(path, other)); });
     let body: HTMLElement = ed;
     if (mode === "preview") {
       body = renderMarkdown(text);
@@ -1083,19 +1105,44 @@ class App {
         else img.removeAttribute("src"); // no outside images: loading them would tell their site who reads the note
       }
     }
-    const meta = h("span", { class: "meta", dir: "auto" });
     const ro = this.readOnly && h("p", { class: "readonly", role: "note" }, "Read-only: you are a viewer in this vault. You get the others' changes; an owner or admin can let you write.");
-    $("view").replaceChildren(bar([meta, tabs]), ...(ro ? [ro] : []), body, ...(this.editor && !this.readOnly ? [formatBar(this.editor)] : []));
+    $("view").replaceChildren(bar([flip]), ...(ro ? [ro] : []), h("div", { class: "note" }, ...(/\.md$/i.test(path) ? [this.inlineTitle(path)] : []), body), ...(this.editor && !this.readOnly ? [formatBar(this.editor)] : []));
     if (mode === "edit") this.editor?.focus();
+    this.tab(baseName(path).replace(/\.md$/i, ""));
     this.showMeta();
+    this.showWords(text);
     void this.refreshTree();
   }
 
-  /** The filebar's line: which older version is shown, or who changed the file last (from the log this
+  /** The note's name over its text; typing there renames the file, as in Obsidian. */
+  private inlineTitle(path: string): HTMLElement {
+    const name = baseName(path).replace(/\.md$/i, "");
+    const t = h("div", { class: "inline-title", dir: "auto", role: "textbox", "aria-label": "Note title", spellcheck: false, ...(this.readOnly ? { "aria-readonly": "true" } : { contenteditable: "true", tabindex: 0 }),
+      onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); if (this.editor) this.editor.focus(); else t.blur(); } else if (e.key === "Escape") { t.textContent = name; t.blur(); } },
+      onpaste: (e: ClipboardEvent) => { e.preventDefault(); document.execCommand("insertText", false, (e.clipboardData?.getData("text/plain") ?? "").replace(/\s+/g, " ")); },
+      onblur: () => {
+        const to = (t.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (to === name) return;
+        const bad = !to || to.startsWith(".") || BAD_NAME.test(to);
+        if (bad && to) toast('File name cannot start with a dot or contain any of these: * " \\ / < > : | ?');
+        if (bad) { t.textContent = name; return; }
+        const next = `${dirOf(path) ? `${dirOf(path)}/` : ""}${to}.md`;
+        void busy(null, async () => { await this.movePath(path, next); if (this.host && await this.host.files.stat(path)) t.textContent = name; }); // the name was taken
+      } }, name);
+    return t;
+  }
+
+  /** "12 words 80 characters" in the status bar. */
+  private showWords(text: string): void {
+    const n = text.match(/[\p{L}\p{N}]+(?:['’_-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+    $("words").textContent = `${n} ${n === 1 ? "word" : "words"} ${text.length} ${text.length === 1 ? "character" : "characters"}`;
+  }
+
+  /** In the status bar: which older version is shown, or who changed the file last (from the log this
    *  device already has: nothing is fetched). */
   private showMeta(): void {
-    const meta = document.querySelector(".filebar .meta"), o = this.open, w = this.walk;
-    if (!meta || !o) return;
+    const meta = $("meta"), o = this.open, w = this.walk;
+    if (!o) { meta.replaceChildren(); return; }
     if (w) { const r = w.revs[w.i]; meta.replaceChildren(`Version ${w.revs.length - w.i} of ${w.revs.length}, `, time(r.ts), ` by ${r.who}`); return; }
     meta.replaceChildren();
     void this.host!.peek((v) => v.versions(o.path, 1)).then(([r]) => { if (r && this.open === o && !this.walk) meta.replaceChildren("Changed ", time(r.ts), ` by ${r.who}`); }).catch(() => {});
@@ -1218,18 +1265,22 @@ class App {
 
   private folderHere(): string { return this.open ? dirOf(this.open.path) : ""; }
 
-  async newNote(): Promise<void> {
-    const name = (await ask("New note", "Name", { value: this.folderHere() ? `${this.folderHere()}/` : "", placeholder: "Meeting notes", hint: "A / puts it in a folder: Projects/Plan.", ok: "Create note" }))?.replace(/^\/+/, "");
-    if (!name) return;
-    const path = /\.\w+$/.test(name) ? name : `${name}.md`;
-    if (await this.host!.files.stat(path)) { toast(`${path} already exists.`); return; }
-    await this.host!.files.write(path, new Uint8Array(), Date.now());
+  /** A new "Untitled" note, its title selected to type over, as in Obsidian. */
+  async newNote(dir = this.folderHere()): Promise<void> {
+    this.drawer(false);
+    const at = dir ? `${dir}/` : "", f = this.host!.files;
+    let path = `${at}Untitled.md`;
+    for (let i = 1; await f.stat(path); i++) path = `${at}Untitled ${i}.md`;
+    await f.write(path, new Uint8Array(), Date.now());
+    if (dir) localStorage.setItem(`tgsync-web/open/${this.vault}/${dir}`, "1");
     this.edited();
     await this.openFile(path, "edit");
+    const t = document.querySelector<HTMLElement>(".inline-title");
+    if (t) { t.focus(); getSelection()?.selectAllChildren(t); }
   }
 
-  async newFolder(): Promise<void> {
-    const name = (await ask("New folder", "Name", { value: this.folderHere() ? `${this.folderHere()}/` : "", placeholder: "Projects", ok: "Create folder" }))?.replace(/^\/+|\/+$/g, "");
+  async newFolder(dir = this.folderHere()): Promise<void> {
+    const name = (await ask("New folder", "Folder name", { value: dir ? `${dir}/` : "", ok: "Create" }))?.replace(/^\/+|\/+$/g, "");
     if (!name) return;
     await this.host!.files.mkdir(name);
     localStorage.setItem(`tgsync-web/open/${this.vault}/${dirOf(name)}`, "1");
@@ -1238,16 +1289,14 @@ class App {
   }
 
   async rename(path: string): Promise<void> {
-    const to = (await ask("Rename", "New name", { value: path, ok: "Rename" }))?.replace(/^\/+|\/+$/g, "");
+    const to = (await ask("Rename", "File name", { value: path, ok: "Save" }))?.replace(/^\/+|\/+$/g, "");
     if (to && to !== path) await this.movePath(path, to);
   }
 
   /** Pick a folder for `path` (a file or a folder) and move it there. */
   async moveDialog(path: string): Promise<void> {
     const dirs = ["", ...await this.listDirs()].filter((d) => d !== dirOf(path) && d !== path && !d.startsWith(`${path}/`));
-    const to = await modal<string>(`Move ${baseName(path)} to`, (body, close) => {
-      body.append(h("div", { class: "tree" }, ...dirs.map((d) => h("button", { class: "file", dir: "auto", onclick: () => close(d) }, d || "Top of the vault"))));
-    });
+    const to = (await this.suggest(dirs.map((d) => d || "/"), "Type a folder"))?.replace(/^\/$/, "") ?? null;
     if (to !== null) await this.movePath(path, to ? `${to}/${baseName(path)}` : baseName(path));
   }
 
@@ -1376,20 +1425,16 @@ class App {
     this.autoSync();
   }
 
-  /** The status pill: a request to join first, else the vault menu (pause, version history, sync activity, settings). */
+  /** The status bar: a request to join first, else its menu (which opens by itself). */
   private clickStatus(e: Event): void {
-    if (this.pending.length) { void this.askAccept(this.pending[0]); return; }
+    if (this.pending.length) { e.preventDefault(); void this.askAccept(this.pending[0]); return; }
     if (this.failed()) toast(this.lastError, 10_000);
-    const m = document.getElementById("vault-menu") as HTMLDetailsElement | null;
-    if (m) { m.open = !m.open; e.stopPropagation(); } // else the click closes it again
-    else if (this.host) void this.sync(true);
   }
 
   show(state: State): void {
     this.state = state;
-    const n = this.pending.length, s = $("status"), first = this.pending[0]?.recipient ?? "";
-    if ((n !== Number(s.dataset.pending ?? 0) || first !== (s.dataset.first ?? "")) && this.host) { s.dataset.pending = String(n); s.dataset.first = first; this.renderActions(); }
-    s.textContent = STATUS_TEXT[state] + (this.readOnly && state === "synced" ? " · read-only" : "");
+    const n = this.pending.length, s = $("status");
+    s.textContent = STATUS_TEXT[state] + (this.readOnly && state === "synced" ? " · read-only" : "") + (n ? ` · ${n} waiting to join` : "");
     s.title = this.failed() ? this.lastError : this.readOnly ? "Read-only in this vault (you are a viewer): your changes stay on this device" : "";
     s.dataset.state = state;
     this.settingsUi?.refresh();
@@ -1527,7 +1572,7 @@ class App {
   /** Admins: people refused whose request is still there: they can still be let in (Settings). */
   get refused(): Ask[] { return this.settings.asks.filter((r) => this.settings.refused.includes(r.recipient)); }
 
-  /** Someone asks to join? Ask at once whether to let them in; the request then waits above the files. */
+  /** Someone asks to join? Ask at once whether to let them in; the request then waits in the status bar. */
   private async lookForRequests(): Promise<void> {
     if (!this.asked && Date.now() - this.lastAsk < 10 * 60_000 * this.pace().now()) return;
     this.lastAsk = Date.now();
@@ -1615,25 +1660,17 @@ class App {
   }
 
   // ---------------------------------------------------------------- dialogs (the same windows and words as the plugin's src/ui.ts and src/view.ts)
-  /** Show a text to take elsewhere (an invite, a key backup). It fills in when ready; if it fails, the window closes. */
-  private showText(title: string, text: Promise<string>, opts: { qr?: boolean; file?: string; hint?: string } = {}): Promise<void | null> {
+  /** Show a text to take elsewhere (an invite, a key backup): selected, to copy. It fills in when ready; if it fails, the window closes. */
+  private showText(title: string, text: Promise<string>, qr = false): Promise<void | null> {
     return modal<void>(title, (body, close) => {
       const box = h("textarea", { class: "loading", readOnly: true, rows: 4, spellcheck: false, placeholder: "Loading…", "aria-label": title, onfocus: () => box.select() });
       const code = h("div", { class: "qr" });
-      const copy = h("button", { class: "quiet", disabled: true, onclick: async () => toast(await navigator.clipboard.writeText(box.value).then(() => true, () => false) ? "Copied." : "Select the text and copy it.") }, "Copy");
-      const save = h("button", { class: "quiet", disabled: true, onclick: () => {
-        const url = URL.createObjectURL(new Blob([box.value], { type: "text/plain" }));
-        h("a", { href: url, download: opts.file ?? "" }).click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      } }, "Download");
-      body.append(...(opts.hint ? [h("p", { class: "hint" }, opts.hint)] : []), box, ...(opts.qr ? [code] : []),
-        h("div", { class: "row end" }, copy, opts.file ? save : null, h("button", { onclick: () => close(null) }, "Done")));
+      body.append(box, ...(qr ? [code] : []), h("div", { class: "row end" }, h("button", { class: "cta", onclick: () => close(null) }, "Done")));
       text.then((t) => {
         box.value = t;
         box.classList.remove("loading");
-        copy.disabled = save.disabled = false;
         if (box.isConnected) { box.focus(); box.select(); }
-        if (opts.qr) code.append(qrCanvas(h("canvas"), t, 4, "QR code of the invite link"));
+        if (qr) code.append(qrCanvas(h("canvas"), t, 4, "QR code of the invite link"));
       }, (e) => { close(null); toast(msg(e), 15_000); });
     });
   }
@@ -1641,23 +1678,23 @@ class App {
   /** Requests with a window open now: one window per request. */
   private asking = new Set<string>();
 
-  /** "Someone asks to join": let in, or refuse (not asked again). Closed: it waits above the files and in Settings. */
+  /** "Someone asks to join": let in, or refuse (not asked again). Closed: it waits in the status bar and in Settings. */
   async askAccept(r: Ask): Promise<void> {
     if (this.asking.has(r.recipient)) return;
     this.asking.add(r.recipient);
     const who = named(r.name, r.code);
     await modal<void>(r.fromMe ? `Your device (${r.code}) asks to join this vault` : `${who} asks to join this vault`, (body, close) => {
       const role = roleMenu(letInRoles(r.myRole), firstRole(r), "Role");
-      body.append(h("label", { class: "row" }, "Role", role), h("div", { class: "row end" },
-        h("button", { class: "ghost", onclick: () => { this.refuse(r); close(null); } }, "Refuse"),
-        h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+      body.append(row("Role", "", role), h("div", { class: "row end" },
+        h("button", { class: "cta", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
           const as = role.value as Role;
           await this.setup.accept(r, as);
           this.decided(r);
           toast(`${who} is in, as ${ROLE_TEXT[as][0].toLowerCase()}. ${r.fromMe ? "That device" : "Their tgsync"} finishes joining by itself.`);
           this.settingsUi?.reloadTeam();
           close(null);
-        }) }, "Let in")));
+        }) }, "Let in"),
+        h("button", { onclick: () => { this.refuse(r); close(null); } }, "Refuse")));
     });
     this.asking.delete(r.recipient);
   }
@@ -1682,7 +1719,9 @@ class App {
       const whatIn = h("select", { "aria-label": "What", onchange: () => void draw() },
         ...[["all", "All changes"], ["changes", "Only changes"], ["deleted", "Deleted files"]].map(([v, t]) => h("option", { value: v }, t)));
       const undoBar = h("div"), list = h("div", { class: "panes" });
-      body.append(h("div", { class: "row filters" }, h("div", { class: "grow" }, prefixIn), whoIn, whatIn), undoBar, list);
+      const show0 = row("Show", "", prefixIn, whoIn, whatIn);
+      show0.classList.add("filters");
+      body.append(show0, undoBar, list);
 
       const change = (r: Row) => {
         const k = `${r.path}\n${r.rev}`, had = changes.get(k);
@@ -1729,8 +1768,8 @@ class App {
         if (asked !== undoAsked || !m) return; // filters changed meanwhile: a later call draws it
         const me = m.members.find((x) => x.you), x = m.members.find((x) => x.id === by), name = people.get(by) ?? x?.name ?? "them";
         if (x?.you || !(me?.role === "owner" || (me?.role === "admin" && (!x || x.role === "editor" || x.role === "viewer")))) return;
-        undoBar.replaceChildren(h("div", { class: "row item" }, h("span", { class: "grow", dir: "auto" }, `Undo all of ${name}'s changes${prefix ? ` in ${prefix}` : ""}`),
-          h("button", { class: "quiet", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => undoAll(by, name, prefix)) }, "Undo all")));
+        undoBar.replaceChildren(row(`Undo all of ${name}'s changes${prefix ? ` in ${prefix}` : ""}`, "",
+          h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => undoAll(by, name, prefix)) }, "Undo all")));
       };
 
       const undoAll = async (by: string, name: string, prefix: string): Promise<void> => {
@@ -1753,7 +1792,7 @@ class App {
       const show = (r: Row, prefix: string, view: HTMLElement, live: () => boolean): void => {
         const at = when(r.ts), out = h("div", { class: "diff", dir: "auto" }), buttons = h("div", { class: "row" });
         const say = (text: string) => out.append(h("p", {}, text)), plain = (text: string) => out.append(h("div", {}, text));
-        if (r.op === "put") buttons.append(h("button", { class: "quiet", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        if (r.op === "put") buttons.append(h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
           if (!(await confirmBox("Restore this version?", EVERYONE, "Restore", true))) return;
           const to = r.now ?? r.path; // renamed since: the note as it is called now
           await setup.restore(to, r.rev);
@@ -1770,7 +1809,7 @@ class App {
           if (!live()) return;
           out.replaceChildren();
           const prev = c.prev;
-          if (r.op === "delete" && prev) buttons.prepend(h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+          if (r.op === "delete" && prev) buttons.prepend(h("button", { class: "cta", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
             if (!(await confirmBox(`Bring back ${r.path}?`, EVERYONE, "Bring back", true))) return;
             await setup.restore(r.path, prev);
             await this.putBack();
@@ -1812,75 +1851,83 @@ class App {
   /** Redraws the Sync activity window, while it is open. */
   private drawActivity: () => void = () => {};
 
-  /** Sync activity: what syncs now, how far it is, how fast, Pause / Speed up, and the log. */
-  async activityDialog(): Promise<void> {
-    let timer = 0;
-    await modal<void>("Sync activity", (body) => {
-      const head = h("h3"), said = h("div", { class: "sr", role: "status" }), status = h("div", { class: "hint" });
-      const bar = h("progress", { "aria-label": "Sync progress" }), path = h("div", { class: "hint", dir: "auto" }), speed = h("p"), buttons = h("div", { class: "row" });
-      let filter = "All", shape = "", logged = "";
-      const filters = Object.keys(LOG_FILTERS).map((name) => h("button", { onclick: () => { filter = name; drawLog(); } }, name));
-      const search = h("input", { type: "search", placeholder: "Search", "aria-label": "Search the log", oninput: () => drawLog() });
-      const log = h("div", { class: "log" }), logBox = h("div", {}, h("div", { class: "seg" }, ...filters), search, log);
-      const drawLog = () => {
-        const all = this.activity, q = search.value.trim().toLowerCase(), key = [all.length, all.at(-1)?.[0], filter, q].join();
-        if (key === logged) return;
-        logged = key;
-        logBox.hidden = !all.length;
-        for (const b of filters) { b.classList.toggle("on", b.textContent === filter); b.setAttribute("aria-pressed", String(b.textContent === filter)); }
-        log.replaceChildren(...[...all].reverse().filter(([, t]) => LOG_FILTERS[filter](t) && (!q || t.toLowerCase().includes(q)))
-          .map(([t, text]) => h("div", { dir: "auto", class: text.startsWith("Problem") ? "problem" : "" }, h("span", { class: "hint" }, logTime(t)), ` ${text}`)));
-      };
-      const drawSpeed = () => {
-        const pace = this.pace(), f = pace.now(), wait = Math.ceil((pace.until - Date.now()) / 1000);
-        speed.textContent = (this.paused ? "Paused." : pace.fast ? "Sped up until this sync ends."
-          : f > 1 ? `${Math.round(f * 10) / 10}x slower: Telegram asked to slow down.` : "Normal speed.") + (wait > 0 ? ` Telegram wait: ${wait} s.` : "");
-      };
-      this.drawActivity = () => {
-        const now = this.progressNow;
-        head.textContent = now ? `${now.verb} ${now.done} / ${now.total} files` : STATUS_TEXT[this.state];
-        if (said.textContent !== STATUS_TEXT[this.state]) said.textContent = STATUS_TEXT[this.state];
-        status.textContent = [this.failed() && this.lastError, this.lastSync && `last synced ${ago(this.lastSync / 1000)}`].filter(Boolean).join(" · ");
-        bar.hidden = path.hidden = !now;
-        if (now) { bar.max = now.total; bar.value = now.done; path.textContent = now.path; }
-        drawSpeed();
-        const fast = !this.paused && !!this.running && !this.pace().fast, again = !this.paused && !this.running, next = [this.paused, fast, again, this.failed()].join();
-        if (next !== shape) { // the same buttons stay (and keep focus)
-          shape = next;
-          const had = buttons.contains(document.activeElement) ? document.activeElement!.textContent : null;
-          const b = (text: string, fn: () => void, main = false) => h("button", { class: main ? "" : "quiet", onclick: fn }, text);
-          buttons.replaceChildren(...(this.paused ? [b("Resume", () => this.resume(), true)] : [b("Pause", () => this.pause()),
-            ...(fast ? [b("Speed up", () => { this.pace().fast = true; this.drawActivity(); })] : []),
-            ...(again ? [b(this.failed() ? "Try again" : "Sync now", () => void this.sync(true))] : [])]));
-          if (had !== null) { const bs = [...buttons.querySelectorAll("button")]; (bs.find((x) => x.textContent === had) ?? bs[0])?.focus(); }
-        }
-        drawLog();
-      };
-      body.append(head, said, status, bar, path, speed, buttons, logBox);
-      logBox.hidden = true;
-      this.drawActivity();
-      timer = window.setInterval(drawSpeed, 1000); // the Telegram wait counts down
-    }, "wide");
-    window.clearInterval(timer);
-    this.drawActivity = () => {};
+  /** Closes the Sync activity pane; null: it is not open. */
+  private closeActivity: (() => void) | null = null;
+
+  /** Sync activity, in the right sidebar: what syncs now, how far it is, how fast, Pause / Speed up, and the log. */
+  openActivity(): void {
+    if (this.closeActivity) { $("right").focus(); return; }
+    const head = h("h4"), said = h("div", { class: "sr", role: "status" }), status = h("div", { class: "hint" });
+    const bar = h("progress", { "aria-label": "Sync progress" }), path = h("div", { class: "hint", dir: "auto" }), speed = h("p", { class: "speed" }), buttons = h("div", { class: "row" });
+    let filter = "All", shape = "", logged = "";
+    const filters = Object.keys(LOG_FILTERS).map((name) => h("button", { onclick: () => { filter = name; drawLog(); } }, name));
+    const search = h("input", { type: "search", placeholder: "Search", "aria-label": "Search the log", oninput: () => drawLog() });
+    const log = h("div", { class: "log" }), logBox = h("div", {}, h("div", { class: "row log-filters" }, ...filters), search, log);
+    const drawLog = () => {
+      const all = this.activity, q = search.value.trim().toLowerCase(), key = [all.length, all.at(-1)?.[0], filter, q].join();
+      if (key === logged) return;
+      logged = key;
+      logBox.hidden = !all.length;
+      for (const b of filters) { b.classList.toggle("on", b.textContent === filter); b.setAttribute("aria-pressed", String(b.textContent === filter)); }
+      log.replaceChildren(...[...all].reverse().filter(([, t]) => LOG_FILTERS[filter](t) && (!q || t.toLowerCase().includes(q)))
+        .map(([t, text]) => h("div", { dir: "auto", class: text.startsWith("Problem") ? "problem" : "" }, `${logTime(t)}  ${text}`)));
+    };
+    const drawSpeed = () => {
+      const pace = this.pace(), f = pace.now(), wait = Math.ceil((pace.until - Date.now()) / 1000);
+      speed.textContent = (this.paused ? "Paused." : pace.fast ? "Sped up until this sync ends."
+        : f > 1 ? `${Math.round(f * 10) / 10}x slower: Telegram asked to slow down.` : "Normal speed.") + (wait > 0 ? ` Telegram wait: ${wait} s.` : "");
+    };
+    this.drawActivity = () => {
+      const now = this.progressNow;
+      head.textContent = now ? `${now.verb} ${now.done} / ${now.total} files` : STATUS_TEXT[this.state];
+      if (said.textContent !== STATUS_TEXT[this.state]) said.textContent = STATUS_TEXT[this.state];
+      status.textContent = [this.failed() && this.lastError, this.lastSync && `last synced ${ago(this.lastSync / 1000)}`].filter(Boolean).join(" · ");
+      bar.hidden = path.hidden = !now;
+      if (now) { bar.max = now.total; bar.value = now.done; path.textContent = now.path; }
+      drawSpeed();
+      const fast = !this.paused && !!this.running && !this.pace().fast, again = !this.paused && !this.running, next = [this.paused, fast, again, this.failed()].join();
+      if (next !== shape) { // the same buttons stay (and keep focus)
+        shape = next;
+        const had = buttons.contains(document.activeElement) ? document.activeElement!.textContent : null;
+        const b = (text: string, fn: () => void, cls = "") => h("button", { class: cls, onclick: fn }, text);
+        buttons.replaceChildren(...(this.paused ? [b("Resume", () => this.resume(), "cta")] : [b("Pause", () => this.pause()),
+          ...(fast ? [b("Speed up", () => { this.pace().fast = true; this.drawActivity(); })] : []),
+          ...(again ? [b(this.failed() ? "Try again" : "Sync now", () => void this.sync(true))] : [])]));
+        if (had !== null) { const bs = [...buttons.querySelectorAll("button")]; (bs.find((x) => x.textContent === had) ?? bs[0])?.focus(); }
+      }
+      drawLog();
+    };
+    logBox.hidden = true;
+    const timer = window.setInterval(drawSpeed, 1000); // the Telegram wait counts down
+    this.closeActivity = () => {
+      window.clearInterval(timer);
+      this.drawActivity = () => {};
+      this.closeActivity = null;
+      $("right").hidden = true;
+      $("right").replaceChildren();
+    };
+    $("right").replaceChildren(h("header", {}, icon(RefreshCw), h("strong", {}, "Sync activity"), iconButton(X, "Close Sync activity", () => this.closeActivity?.())),
+      h("div", { class: "pane", tabindex: 0 }, head, said, status, bar, path, speed, buttons, logBox));
+    $("right").hidden = false;
+    this.drawActivity();
   }
 
   /** The open Settings window: redrawn when what it shows changes. */
   private settingsUi: { refresh: () => void; reloadTeam: () => void } | null = null;
 
-  /** Settings, in the plugin's order: the remote vault, status and its action; what syncs, members, history, account and
-   *  backup; then what only a browser has. */
+  /** Settings, as Obsidian's window: its tabs left (of Obsidian's own, what a browser has: Appearance, Editor), the plugin's tab
+   *  open: the remote vault, status and its action; what syncs, members, history, account and backup. */
   async settingsDialog(): Promise<void> {
-    await modal<void>("Settings", (body, close) => {
+    await modal<void>("Settings", (box, close) => {
+      let tab = "tgsync";
+      const nav = h("nav", { class: "settings-nav", "aria-label": "Settings tabs" }), body = h("div", { class: "settings-pane", tabindex: 0 });
+      box.append(nav, body);
       type Team = Awaited<ReturnType<VaultSetup["members"]>>;
       let team: Team | string | null = null, loading = false, shape = "", status: HTMLElement | null = null;
       const shapeNow = () => [this.state === "removed", this.failed(), this.paused, this.readOnly, ...this.pending.map((r) => r.recipient), "", ...this.refused.map((r) => r.recipient)].join();
       const line = () => STATUS_TEXT[this.state] + (this.failed() ? `: ${this.lastError}` : "") + (this.lastSync ? ` · last synced ${ago(this.lastSync / 1000)}` : "");
-      const row = (name: string | Node, desc: string, ...controls: Kids) => h("div", { class: "row item" },
-        h("div", { class: "grow" }, h("div", { dir: "auto" }, name), desc ? h("div", { class: "hint", dir: "auto" }, desc) : null), ...controls);
-      const btn = (text: string, fn: () => unknown, cls = "quiet", label?: string) => h("button", { class: cls, "aria-label": label,
+      const btn = (text: string, fn: () => unknown, cls = "", label?: string) => h("button", { class: cls, "aria-label": label,
         onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => { await fn(); }) }, text);
-      const group = (title: string, ...rows: Kids) => [h("h3", {}, title), ...rows];
 
       const loadTeam = async () => {
         loading = true;
@@ -1914,60 +1961,62 @@ class App {
             await this.setup.remove(m.id);
             toast(`${m.name} was removed.`);
             reloadTeam();
-          }, "ghost danger", `Remove… ${m.name}`));
+          }, "danger", `Remove… ${m.name}`));
         })];
       };
 
       const folderRow = (name: string, key: "folders" | "skipFolders") => {
         const list = this.settings[key];
         const set = (next: string[]) => { this.settings[key] = next; this.saveChoices(); draw(); };
-        return row(name, "", ...list.map((f) => btn(`${f} ×`, () => {
+        const r = row(name, "", ...list.map((f) => btn(`${f} ×`, () => {
           const at = this.settings[key].indexOf(f);
           set(this.settings[key].filter((x) => x !== f));
           toast(`${f} removed from ${name}. Click here to undo.`, 10_000, () => {
             const now = this.settings[key];
             if (!now.includes(f) && !now.includes(".")) set(f === "." ? ["."] : [...now.slice(0, at), f, ...now.slice(at)]);
           });
-        }, "quiet small", `${f} ×: remove from ${name}`)), btn("Add…", async () => {
+        }, "", `${f} ×: remove from ${name}`)), btn("Add…", async () => {
           if (key === "folders" && list.includes(".")) throw new Error("The whole vault syncs already: remove . first to pick folders.");
           const paths = (await this.setup.known().catch(() => null))?.paths ?? [];
           const all = [...(key === "folders" ? ["."] : []), ...await this.allFolders(paths)].filter((f) => !list.includes(f));
           if (!all.length) throw new Error("No other folders in this vault.");
-          const f = await this.pickFolder(all);
+          const f = await this.suggest(all, "Folder");
           if (f === null) return;
           const next = f === "." ? ["."] : [...this.settings[key], f]; // the whole vault takes in every folder
           if (key === "folders" && !(await this.confirmFolder(f, next, paths))) return;
           set(next);
-        }, "quiet small", `Add… ${name}`));
+        }, "", `Add… ${name}`));
+        r.classList.add("wide");
+        return r;
       };
 
       const synced = (): Kids => {
         const s = this.setup, inNow = s.loggedIn(), me = s.telegramAccount();
         status = h("span", {}, line());
-        return [
+        return [group("", [
           row("Remote vault", "", btn("Disconnect…", async () => {
             if (!(await confirmBox("Disconnect this vault?", "Your files stay here. Others are not affected.", "Disconnect", true))) return;
             await this.disconnect();
             close(null);
             toast("This vault no longer syncs on this device.");
-          }, "ghost danger")),
+          }, "danger")),
           row(status, !inNow ? "" : this.readOnly ? "Viewer: your changes are not uploaded." : !this.settings.folders.length ? "Nothing syncs yet: add Synced folders." : "",
-            ...(!inNow ? [btn("Log in", async () => { await this.logIn({ invite: "", apiId: "", apiHash: "" }); toast("Logged in."); draw(); this.autoSync(); }, "")] : [
+            ...(!inNow ? [btn("Log in", async () => { await this.logIn({ invite: "", apiId: "", apiHash: "" }); toast("Logged in."); draw(); this.autoSync(); }, "cta")] : [
               ...(this.paused ? [btn("Resume", () => this.resume())] : [btn("Pause", () => this.pause()), btn(this.failed() ? "Try again" : "Sync now", () => this.sync(true))]),
-              h("button", { onclick: () => void this.inviteDialog() }, "Invite…")])),
-          ...(this.pending.length ? group("Waiting to be let in", ...this.pending.map((r) => row(r.fromMe ? `Your device (${named(r.name, r.code)}) asks to join` : `${named(r.name, r.code)} asks to join`, "",
-            h("button", { onclick: () => void this.askAccept(r) }, "Let in…")))) : []),
-          ...(this.refused.length ? group("Refused", ...this.refused.map((r) => row(named(r.name, r.code), "", h("button", { class: "quiet", onclick: () => void this.askAccept(r) }, "Let in…")))) : []),
-          ...group("Selective sync", folderRow("Synced folders", "folders"), folderRow("Excluded folders", "skipFolders"),
-            ...Object.entries(KINDS).map(([k, c]) => h("label", { class: "row" }, h("input", { type: "checkbox", checked: !this.settings.skip.includes(k), onchange: (e: Event) => {
+              h("button", { class: "cta", onclick: () => void this.inviteDialog() }, "Invite…")]))]),
+          this.pending.length > 0 && group("Waiting to be let in", this.pending.map((r) => row(r.fromMe ? `Your device (${named(r.name, r.code)}) asks to join` : `${named(r.name, r.code)} asks to join`, "",
+            h("button", { class: "cta", onclick: () => void this.askAccept(r) }, "Let in…")))),
+          this.refused.length > 0 && group("Refused", this.refused.map((r) => row(named(r.name, r.code), "", h("button", { onclick: () => void this.askAccept(r) }, "Let in…")))),
+          group("Selective sync", [folderRow("Synced folders", "folders"), folderRow("Excluded folders", "skipFolders"),
+            ...Object.entries(KINDS).map(([k, c]) => row(c.name, "", toggle(c.name, !this.settings.skip.includes(k), (on) => {
               const rest = this.settings.skip.filter((x) => x !== k);
-              this.settings.skip = (e.target as HTMLInputElement).checked ? rest : [...rest, k];
+              this.settings.skip = on ? rest : [...rest, k];
               this.saveChoices();
-            } }), c.name))),
-          ...(inNow ? group("Members", ...members()) : []),
-          ...group("History", row("Version history", "", h("button", { class: "quiet", "aria-label": "View Version history", onclick: () => void this.historyDialog() }, "View")),
-            row("Sync activity", "", h("button", { class: "quiet", "aria-label": "View Sync activity", onclick: () => { close(null); void this.activityDialog(); } }, "View"))),
-          ...group("Telegram", row("Telegram account", me ? `${me.name}${me.username ? ` (@${me.username})` : ""} · ID ${me.id}, logged in on this device.` : `${inNow ? "Logged in" : "Logged out"} on this device.`,
+            })))]),
+          inNow && group("Members", members()),
+          group("History", [row("Version history", "", h("button", { "aria-label": "View Version history", onclick: () => void this.historyDialog() }, "View")),
+            row("Sync activity", "", h("button", { "aria-label": "View Sync activity", onclick: () => { close(null); this.openActivity(); } }, "View"))]),
+          group("Telegram", [row("Telegram account", me ? `${me.name}${me.username ? ` (@${me.username})` : ""} · ID ${me.id}, logged in on this device.` : `${inNow ? "Logged in" : "Logged out"} on this device.`,
             inNow && !DEMO && btn("Log out…", async () => {
               if (!(await confirmBox("Log out of Telegram?", "Syncing stops here until you log in again. Your files stay.", "Log out", true))) return;
               await this.logOut();
@@ -1975,49 +2024,51 @@ class App {
               draw();
             })),
             row("Back up this device's keys", "", btn("Make a backup…", async () => {
-              const pw = await ask("Key backup", "Password, at least 8 characters. It cannot be recovered.", { type: "password", ok: "Continue" });
+              const pw = await ask("Key backup", "Password, at least 8 characters. It cannot be recovered.", { type: "password" });
               if (!pw) return;
-              const same = await ask("Key backup", "Type the password again.", { type: "password", ok: "Continue" });
+              const same = await ask("Key backup", "Type the password again.", { type: "password" });
               if (same === null) return;
               if (same !== pw) throw new Error("The two passwords differ. Try again.");
-              void this.showText("Key backup", this.setup.keyBackup(pw), { file: `tgsync-keys-${this.vault}.txt` });
-            }))),
+              void this.showText("Key backup", this.setup.keyBackup(pw));
+            }))]),
         ];
       };
 
       const theme = () => {
         const cur = localStorage.getItem("tgsync-web/theme") ?? "auto";
-        return h("select", { onchange: (e: Event) => { localStorage.setItem("tgsync-web/theme", (e.target as HTMLSelectElement).value); applyTheme(); } },
-          ...[["auto", "Match the system"], ["light", "Light"], ["dark", "Dark"]].map(([t, name]) => h("option", { value: t, selected: cur === t }, name)));
+        return h("select", { "aria-label": "Base color scheme", onchange: (e: Event) => { localStorage.setItem("tgsync-web/theme", (e.target as HTMLSelectElement).value); applyTheme(); } },
+          ...[["dark", "Dark"], ["light", "Light"], ["auto", "Adapt to system"]].map(([t, name]) => h("option", { value: t, selected: cur === t }, name)));
       };
-      const vim = () => h("input", { type: "checkbox", checked: localStorage.getItem("tgsync-web/vim") === "1", onchange: (e: Event) => {
-        localStorage.setItem("tgsync-web/vim", (e.target as HTMLInputElement).checked ? "1" : "0");
+      const vim = () => toggle("Vim key bindings", localStorage.getItem("tgsync-web/vim") === "1", (on) => {
+        localStorage.setItem("tgsync-web/vim", on ? "1" : "0");
         if (this.open && this.editor) void this.saveNow().then(() => this.openFile(this.open!.path, "edit"));
-      } });
+      });
 
+      const drawNav = () => {
+        const item = (t: string, name: string) => h("button", { class: `file${tab === t ? " active" : ""}`, "aria-current": tab === t ? "page" : null, onclick: () => { tab = t; box.classList.remove("at-nav"); drawNav(); draw(); body.scrollTop = 0; } }, name);
+        nav.replaceChildren(h("h3", {}, "Options"), item("editor", "Editor"), item("appearance", "Appearance"), h("h3", {}, "Community plugins"), item("tgsync", "tgsync"));
+      };
       const draw = () => {
         shape = shapeNow();
         status = null;
         const name = (e: Element | null) => e?.getAttribute("aria-label") ?? e?.textContent, at = body.scrollTop;
         const had = body.contains(document.activeElement) ? name(document.activeElement) : null;
-        body.replaceChildren(...(this.inside() ? synced() : []).filter((x): x is Node => x instanceof Node),
-          ...group("This browser", h("label", { class: "row" }, "Theme", theme()), h("label", { class: "row" }, vim(), "Vim keys in the editor")) as Node[],
-          ...(this.host ? [row("This vault's files", "", btn("Remove from this browser", async () => {
-            if (!(await confirmBox("Remove vault", `Delete "${this.vault}" and its files from this browser? Synced files stay in the Telegram group and on other devices. This cannot be undone here.`, "Delete", true))) return;
-            if (this.host?.cfg()) await this.setup.leave();
-            close(null);
-            await this.forget();
-          }, "ghost danger"))] : []));
+        const shown: Kids = tab === "appearance" ? [group("", [row("Base color scheme", "", theme())])] : tab === "editor" ? [group("", [row("Vim key bindings", "", vim())])]
+          : this.inside() ? synced() : [group("", [row(STATUS_TEXT[this.state])])];
+        const back = iconButton(ArrowLeft, "All settings", () => box.classList.add("at-nav"));
+        back.classList.add("to-nav"); // phones: the tabs are a page of their own
+        body.replaceChildren(back, ...shown.filter((x): x is Node => x instanceof Node));
         body.scrollTop = at;
         if (had) [...body.querySelectorAll<HTMLElement>("button, select, input")].find((e) => name(e) === had)?.focus();
       };
+      drawNav();
       this.settingsUi = { reloadTeam, refresh: () => { if (shapeNow() !== shape) draw(); else if (status) status.textContent = line(); } };
       draw();
       if (this.inside() && this.setup.loggedIn()) {
         void this.setup.membersNow().then((now) => { if (team === null) { team = now; draw(); } }, () => {}); // this device's copy, at once
         void loadTeam();
       }
-    }, "wide");
+    }, "settings");
     this.settingsUi = null;
   }
 
@@ -2028,15 +2079,26 @@ class App {
     return [...out].filter((f) => f !== ".obsidian" && !f.startsWith(".obsidian/")).sort();
   }
 
-  /** Pick one of these folders (null: none). */
-  private pickFolder(all: string[]): Promise<string | null> {
-    return modal<string>("Folder", (body, close) => {
-      const list = h("div", { class: "tree" });
-      const draw = () => list.replaceChildren(...all.filter((f) => f.toLowerCase().includes(q.value.trim().toLowerCase())).map((f) => h("button", { class: "file", title: f, dir: "auto", onclick: () => close(f) }, f)));
-      const q = h("input", { type: "search", placeholder: "Folder", "aria-label": "Folder", dir: "auto", oninput: draw });
-      body.append(q, list);
+  /** Pick one of these by typing part of it, as Obsidian's switcher (null: none). */
+  private suggest(all: string[], placeholder: string): Promise<string | null> {
+    return modal<string>(placeholder, (body, close) => {
+      let at = 0, hits: string[] = [];
+      const list = h("div", { class: "suggest" });
+      const draw = () => {
+        const q = box.value.trim().toLowerCase();
+        hits = all.filter((f) => f.toLowerCase().includes(q)).slice(0, 100); // more: type on
+        list.replaceChildren(...hits.map((f, i) => h("button", { class: `file${i === at ? " active" : ""}`, title: f, dir: "auto", tabindex: -1, onclick: () => close(f) }, f.replace(/\.md$/i, ""))),
+          ...(hits.length ? [] : [h("p", { class: "hint" }, "No results found.")]));
+        list.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+      };
+      const box = h("input", { type: "text", placeholder, "aria-label": placeholder, dir: "auto", autocomplete: "off", oninput: () => { at = 0; draw(); }, onkeydown: (e: KeyboardEvent) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : -1) + hits.length) % (hits.length || 1); draw(); }
+        if (e.key === "Enter" && hits[at] !== undefined) { e.preventDefault(); close(hits[at]); }
+      } });
+      body.append(box, list);
       draw();
-    });
+      window.setTimeout(() => box.focus(), 0);
+    }, "prompt");
   }
 
   /** Before folder `f` syncs too: how many files come down, and that the ones here go up. */

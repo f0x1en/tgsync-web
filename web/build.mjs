@@ -33,12 +33,10 @@ const opts = {
 const STATIC = ["index.html", ...(dev ? [] : ["style.css"]), "icon.svg", ...(test ? ["test.html"] : [])];
 const copyStatic = () => Promise.all(STATIC.map((f) => cp(`web/${f}`, `${out}/${f}`)));
 await copyStatic();
-// Estedad sets Persian and English alike (one variable file per script); Plex Mono the small facts (times, sync state)
+// Persian letters: Estedad (the rest is the system's font, as in Obsidian)
 const fs = "node_modules/@fontsource";
-for (const sub of ["arabic", "latin"]) await cp(`${fs}-variable/estedad/files/estedad-${sub}-wght-normal.woff2`, `${out}/fonts/estedad-${sub}.woff2`);
-for (const w of [400, 500]) await cp(`${fs}/ibm-plex-mono/files/ibm-plex-mono-latin-${w}-normal.woff2`, `${out}/fonts/plex-mono-${w}.woff2`);
+await cp(`${fs}-variable/estedad/files/estedad-arabic-wght-normal.woff2`, `${out}/fonts/estedad-arabic.woff2`);
 await cp(`${fs}-variable/estedad/LICENSE`, `${out}/fonts/Estedad-OFL.txt`);
-await cp(`${fs}/ibm-plex-mono/LICENSE`, `${out}/fonts/Plex-OFL.txt`);
 
 if (dev) {
   const ctx = await esbuild.context(opts);

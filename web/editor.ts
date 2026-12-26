@@ -3,7 +3,7 @@
 // its marks (#, **, [[ ]], ![](…)) hide on every line except the one with the cursor. Pictures show inline,
 // [[links]] open on click, task checkboxes tick. Each line takes its own direction (Persian and English).
 import { EditorSelection, EditorState, type Extension, StateField, Transaction, type Range } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType, drawSelection, keymap, placeholder } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType, drawSelection, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
@@ -249,9 +249,9 @@ const highlight = HighlightStyle.define([
   { tag: t.emphasis, fontStyle: "italic" },
   { tag: t.strikethrough, textDecoration: "line-through" },
   { tag: [t.monospace], fontFamily: "var(--mono)", fontSize: ".92em" },
-  { tag: [t.link, t.url], color: "var(--accent)" },
-  { tag: [t.processingInstruction, t.meta, t.contentSeparator], color: "var(--muted)" },
-  { tag: t.quote, color: "var(--muted)" },
+  { tag: [t.link, t.url], color: "var(--text-accent)" },
+  { tag: [t.processingInstruction, t.meta, t.contentSeparator], color: "var(--text-muted)" },
+  { tag: t.quote, color: "var(--text-muted)" },
 ]);
 
 /** Wrap the selection in `m` (Ctrl+B: **, Ctrl+I: *), or unwrap it if already wrapped. */
@@ -284,7 +284,6 @@ export function createEditor(parent: HTMLElement, text: string, hooks: EditorHoo
     EditorView.cspNonce.of("tgsync-editor"),
     history({ minDepth: Infinity }), drawSelection(), EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
     markdown({ base: markdownLanguage }), syntaxHighlighting(highlight), live, tables(hooks),
-    placeholder("Start writing…"),
     keymap.of([{ key: "Mod-s", run: () => { hooks.save(); return true; } }, { key: "Mod-z", run: () => hooks.undo(), preventDefault: true },
       { key: "Mod-Shift-z", run: () => hooks.redo(), preventDefault: true }, { key: "Mod-y", run: () => hooks.redo(), preventDefault: true }, { key: "Mod-b", run: wrap("**") }, { key: "Mod-i", run: wrap("*") }, ...markdownKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
     EditorView.contentAttributes.of({ spellcheck: "true", "aria-label": "Note text" }),

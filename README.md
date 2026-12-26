@@ -10,7 +10,7 @@ before clearing site data. The same vaults and invites work in the [Obsidian plu
 The engine (the Rust sync core as WebAssembly, the Telegram transport, setup) is the [tgsync-core](https://github.com/f0x1en/tgsync-core) package,
 pinned to one commit in `package.json`.
 
-Keys: Ctrl+S (⌘S) saves and syncs, Alt+N makes a new note, Ctrl+B bold, Ctrl+I italic. Vim keys (Settings): `:w` saves and syncs.
+Keys: Ctrl+S (⌘S) saves and syncs, Alt+N makes a new note, Ctrl+O opens one by name, Ctrl+B bold, Ctrl+I italic. Vim keys (Settings → Editor): `:w` saves and syncs.
 
 ## Develop
 

@@ -2,14 +2,14 @@
 
 Written 2026-12-27. Delete this file in the commit that finishes step 6; ROADMAP item 23 keeps the summary.
 
-Decided by the user: same features, words and windows as the plugin. The web keeps its own file list, editor, start
-page and colours. Source to match: `../tgsync/src/ui.ts` (windows, settings), `view.ts` (Sync activity), `main.ts` (sync).
+Decided by the user (2026-12-27, replaces the earlier decision to keep the web's own look): the interface matches Obsidian and
+the plugin in it: windows, words, layout, colours. Source: `../tgsync/src/ui.ts`, `view.ts`, `main.ts`, and Obsidian itself.
 
 ## State now
 
 Steps 1 to 4 are done (2026-12-27), committed locally, not pushed. `npm run web-test` and `npm run web-e2e` pass; e2e now
 has two parts that run at once (`tour`, `more`). Step 4 found one bug, fixed: text typed right after another device renamed
-the open note was saved under the old name. Next: step 5.
+the open note was saved under the old name. The Obsidian look is done too (see ROADMAP 23). Next: step 5.
 
 Written:
 
