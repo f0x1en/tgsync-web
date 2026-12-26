@@ -643,6 +643,9 @@ class App {
     host.progress = (verb, done, total, path) => { if (host === this.host) this.showProgress(verb, done, total, path); };
     host.gate = () => this.unpaused ?? Promise.resolve();
     host.beforeWrite = async () => { if (host === this.host) await this.saveNow(); }; // what is typed first: the engine merges it
+    // the open note follows its file at once: what is typed before the sync ends must not be saved under the old name
+    const move = host.files.move.bind(host.files);
+    host.files.move = async (from, to) => { await move(from, to); if (host === this.host && this.open?.path === from) this.open.path = to; };
     this.setup = new VaultSetup(name, this.host, () => this.settings.account);
     if (!this.host.cfg() && !this.setup.isWaiting()) { await this.home(null, name); return; } // never set up: the doors, its name filled in
     $("vault-name").textContent = name;
@@ -1023,6 +1026,7 @@ class App {
       return;
     }
     const text = dec.decode(await this.host!.files.read(path));
+    if (this.editor && this.open?.path === path && this.open.dirty) { await this.saveNow(); return this.openFile(path, mode); } // typed while it loaded
     this.open = { path, base: text, dirty: false, mode };
     this.editor?.destroy();
     this.editor = null;
@@ -1492,7 +1496,7 @@ class App {
     for (const [from, to] of pulled.renamed) {
       const h = this.histories.get(from);
       if (h) { this.histories.delete(from); this.histories.set(to, h); }
-      if (this.open?.path === from) { this.open.path = to; moved = true; }
+      if (this.open?.path === to) moved = true; // openVault's files.move told it
     }
     await this.refreshTree();
     await this.reloadOpen();

@@ -10,11 +10,27 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
-const DIST = "web/dist", SHOTS = "web/dist-shots", PORT = 9336;
+// Two parts, each with its own Firefox and profile: "tour" (every screen, with screenshots) and "more" (recovery,
+// folders, refusing, pausing, old settings). Without an argument both run at once: node web/e2e.mjs [tour|more]
+const PART = process.argv[2];
+if (!PART) {
+  const runs = ["tour", "more"].map((part) => new Promise((done) => {
+    const p = spawn(process.execPath, [process.argv[1], part], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    p.stdout.on("data", (d) => { out += d; });
+    p.on("close", (code) => { console.log(`== ${part}\n${out}`); done(code === 0); });
+  }));
+  process.exit((await Promise.all(runs)).every(Boolean) ? 0 : 1);
+}
+if (!["tour", "more"].includes(PART)) { console.log(`no part ${PART}: tour or more`); process.exit(1); }
+
+const DIST = "web/dist", SHOTS = "web/dist-shots", PORT = PART === "tour" ? 9336 : 9337;
 const AXE = await readFile("node_modules/axe-core/axe.min.js", "utf8");
 const a11y = []; // serious or critical problems axe-core finds on any screen
-await rm(SHOTS, { recursive: true, force: true });
-await mkdir(SHOTS, { recursive: true });
+if (PART === "tour") {
+  await rm(SHOTS, { recursive: true, force: true });
+  await mkdir(SHOTS, { recursive: true });
+}
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 const server = createServer(async (req, res) => {
   const p = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
@@ -122,12 +138,8 @@ async function shots(T, name, phone = true) {
 }
 
 const step = (s) => console.log("-", s);
-try {
-  await send("session.new", { capabilities: {} });
-  await send("session.subscribe", { events: ["log.entryAdded"] });
-  const A = await tab("alice", true), B = await tab("bob", false);
-  await A.size(1280, 800); await B.size(1280, 800);
 
+async function tour(A, B) {
   step("alice: home, the start door");
   await A.go(URL0);
   await A.until(`document.querySelectorAll(".door").length === 3`, "home with 3 doors");
@@ -560,12 +572,241 @@ try {
   await A.ev(`__btn("Settings")`);
   await A.until(`[...document.querySelectorAll("dialog[open] .item")].some((l) => /\\(you\\)\\s*Owner/.test(l.innerText))`, "an owner, as before", 30000);
   await A.ev(`__btn("Close")`);
+}
+
+async function more(A, B) {
+  const has = (p) => `[...document.querySelectorAll(".file")].some((b) => b.title === ${JSON.stringify(p)})`;
+  const dialogSays = (t) => `[...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes(${JSON.stringify(t)}))`;
+  const chip = (t) => `[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === ${JSON.stringify(`${t} ×`)})`;
+  const start = async (name, files) => {
+    await A.until(`document.querySelectorAll(".door").length === 3`, "the doors");
+    await A.ev(`__door("Start a new vault")`);
+    await A.until(`!!document.querySelector(".door-page")`, "start door");
+    await A.ev(`__fill("[aria-label='Vault name']", ${JSON.stringify(name)}); __fill("details.more input", "alice"); __pick(${JSON.stringify(files)})`);
+    await A.ev(`__btn("Import a folder")`);
+    await A.until(`document.body.innerText.includes("files picked")`, "import");
+    await A.ev(`__btn("Start")`);
+    await A.until(`document.getElementById("vault-name").textContent === ${JSON.stringify(name)}`, `${name} open`);
+    await A.synced(`${name} synced`);
+  };
+  const cover = async (name) => {
+    await A.ev(`__btn("All vaults")`);
+    await A.until(`[...document.querySelectorAll(".cover-name")].some((c) => c.textContent === ${JSON.stringify(name)})`, `${name} listed`);
+  };
+  const enter = async (name) => {
+    await A.ev(`[...document.querySelectorAll(".cover")].find((c) => c.querySelector(".cover-name").textContent === ${JSON.stringify(name)}).click(); true`);
+    await A.until(`document.getElementById("vault-name").textContent === ${JSON.stringify(name)} && document.querySelectorAll(".file").length > 0`, `${name} open`);
+  };
+  const openNote = async (T, p, text) => {
+    await T.until(has(p), `${p} listed`, 30000);
+    await T.ev(`__file(${JSON.stringify(p)})`);
+    await T.until(`document.querySelector(".crumbs")?.title === ${JSON.stringify(p)} && __text().includes(${JSON.stringify(text)})`, `${p} open with "${text}"`, 30000);
+  };
+  const write = async (T, p, was, text) => {
+    await openNote(T, p, was);
+    await T.ev(`__type(() => ${JSON.stringify(text)})`);
+    await T.ev(`__btn("Sync now")`);
+    await T.synced(`${p} written`);
+  };
+  const settings = async () => { await A.ev(`__btn("Settings")`); await A.until(dialogSays("Synced folders"), "settings"); };
+
+  step("settings from before the rework: Sync by itself off is a pause, folders as text are a list, the whole vault still syncs");
+  await A.go(URL0);
+  await start("Second", { "Other.md": "other vault\n", "Drafts/d.md": "draft\n" });
+  await cover("Second");
+  await A.ev(`localStorage.setItem("tgsync-web/demo-vault/Second", JSON.stringify({ auto: false, every: 5, refused: [], skipFolders: "Drafts, Old\\nTmp", account: "alice" })); true`);
+  await enter("Second");
+  await A.until(`document.getElementById("status").textContent === "Sync paused"`, "auto: false is a pause");
+  await settings();
+  for (const f of [".", "Drafts", "Old", "Tmp"]) await A.until(chip(f), `${f} in the folder lists`);
+  await A.ev(`__btn("Close")`);
+  await A.ev(`__btn("Resume")`);
+  await A.synced("Second synced again");
+  await A.ev(`__btn("All vaults")`);
+
+  step("alice refuses bob, then lets him in from Refused");
+  await start("Team", { "Note.md": "first text\n", "Lost.md": "to be deleted\n", "Plans/p.md": "a plan\n" });
+  await A.ev(`__btn("Invite")`);
+  await A.until(`!!document.querySelector("dialog[open] textarea[aria-label='Invite']")?.value`, "invite link");
+  const invite = await A.ev(`document.querySelector("dialog[open] textarea").value`);
+  await A.ev(`__btn("Done")`);
+  await B.go(invite);
+  await B.until(`!!document.querySelector("details.more input")`, "join page");
+  await B.ev(`__fill("details.more input", "bob"); __btn("Join")`);
+  await B.until(`document.body.innerText.includes("Waiting to be let in")`, "bob waiting");
+  await A.until(`document.getElementById("asks").innerText.includes("asks to join")`, "bob's request", 30000);
+  const askOpen = `!!document.querySelector("dialog[open] select[aria-label=Role]")`;
+  await A.ev(`${askOpen} || __btn("Let in…"); true`);
+  await A.until(askOpen, "the request's window");
+  await A.ev(`__btn("Refuse")`);
+  await A.until(`!document.querySelector("dialog[open]") && document.getElementById("asks").innerText === ""`, "refused: no longer asked");
+  await B.ev(`__btn("Check now")`);
+  await B.until(`document.getElementById("toasts").innerText.includes("Not let in yet")`, "bob is not in", 30000);
+  await settings();
+  await A.until(dialogSays("Refused"), "bob under Refused");
+  await A.ev(`__btn("Let in…")`);
+  await A.until(askOpen, "the request's window again");
+  await A.ev(`__btn("Let in")`);
+  await A.until(`!(${askOpen}) && !(${dialogSays("Refused")})`, "let in, not under Refused", 30000);
+  await A.ev(`__btn("Close")`);
+  await B.ev(`__btn("Check now")`);
+  await B.until(has("Note.md"), "bob has the notes", 30000);
+
+  step("Restore a version; Bring back a deleted file; Go back to here");
+  const history = async (what = "all") => {
+    await A.ev(`__btn("Version history")`);
+    await A.until(`!!document.querySelector("dialog[open] .versions .file")`, "history", 30000);
+    if (what !== "all") await A.ev(`__fill("dialog[open] [aria-label=What]", ${JSON.stringify(what)})`);
+  };
+  const row = (label) => A.until(`(() => { const r = [...document.querySelectorAll("dialog[open] .versions .file")].find((b) => b.textContent.endsWith(${JSON.stringify(label)})); if (r) r.click(); return !!r && document.querySelector("dialog[open] .version .head").innerText.includes(${JSON.stringify(label)}); })()`, `history row "${label}"`, 30000);
+  /** Press `button`, then the same in the confirmation titled `title`; every history window closes unless `stays`. */
+  const confirm = async (button, title, ok, stays = false) => {
+    await A.until(`__btn(${JSON.stringify(button)})`, button, 30000);
+    await A.until(dialogSays(title), title, 30000);
+    await A.ev(`__btn(${JSON.stringify(ok)})`);
+    await A.until(`!(${dialogSays(title)})`, `${title} answered`);
+    if (!stays) await A.until(`!document.querySelector("dialog[open]")`, `${button} done`, 30000);
+  };
+  await write(B, "Note.md", "first text", "second text, by bob\n");
+  await A.ev(`__btn("Sync now")`);
+  await openNote(A, "Note.md", "second text, by bob");
+  await history();
+  await row("alice changed Note.md");
+  await confirm("Restore", "Restore this version?", "Restore");
+  await A.until(`__text() === "first text\\n"`, "the first text is back at alice", 30000);
+  await A.synced("restore uploaded");
+  await openNote(B, "Note.md", "first text");
+
+  await A.ev(`__file("Lost.md")`);
+  await A.until(`document.querySelector(".crumbs")?.title === "Lost.md"`, "Lost.md open");
+  await A.ev(`__btn("Delete")`);
+  await A.until(dialogSays("Delete Lost.md?"), "asked to delete");
+  await A.ev(`__btn("Delete")`);
+  await A.until(`!(${has("Lost.md")})`, "Lost.md deleted");
+  await A.ev(`__btn("Sync now")`); await A.synced("delete uploaded");
+  await B.until(`!(${has("Lost.md")})`, "Lost.md deleted at bob", 30000);
+  await history("deleted");
+  await row("alice deleted Lost.md");
+  await confirm("Bring back", "Bring back Lost.md?", "Bring back", true);
+  await A.until(dialogSays("Lost.md is back."), "the window says so", 30000);
+  await A.ev(`__btn("Close")`);
+  await openNote(A, "Lost.md", "to be deleted");
+  await A.synced("Lost.md uploaded");
+  await openNote(B, "Lost.md", "to be deleted");
+
+  await write(B, "Plans/p.md", "a plan", "a ruined plan\n");
+  await A.ev(`__btn("Sync now")`);
+  await openNote(A, "Plans/p.md", "a ruined plan");
+  await history();
+  await row("alice changed Lost.md"); // the last change before bob's
+  await confirm("Go back to here", "Go back?", "Go back");
+  await openNote(A, "Plans/p.md", "a plan");
+  if (await A.ev(`__text()`) !== "a plan\n" || !(await A.ev(has("Lost.md")))) throw new Error("Go back to here: not the vault of that time");
+  await A.synced("go back uploaded");
+  await openNote(B, "Plans/p.md", "a plan");
+
+  step("only Plans syncs after . is removed; undo brings a removed folder back; . again syncs everything");
+  await settings();
+  await A.ev(`__btn(". ×: remove from Synced folders")`);
+  await A.until(dialogSays("Nothing syncs yet: add Synced folders."), "nothing syncs");
+  const add = async (folder, title) => {
+    await A.ev(`__btn("Add… Synced folders")`);
+    await A.until(`!!document.querySelector("dialog[open] input[aria-label=Folder]")`, "folder picker");
+    await A.ev(`document.querySelector("dialog[open] .file[title=" + CSS.escape(${JSON.stringify(folder)}) + "]").click(); true`);
+    await A.until(dialogSays(title), title);
+    await A.ev(`__btn("Sync")`);
+    await A.until(chip(folder), `${folder} is synced`);
+  };
+  await add("Plans", "Sync Plans?");
+  await A.ev(`__btn("Plans ×: remove from Synced folders")`);
+  await A.until(`!(${chip("Plans")})`, "Plans removed");
+  await A.ev(`[...document.querySelectorAll(".toast")].find((t) => t.textContent.startsWith("Plans removed from Synced folders")).click(); true`);
+  await A.until(chip("Plans"), "undo: Plans is back");
+  await A.ev(`__btn("Close")`);
+  await write(A, "Note.md", "first text", "only at alice\n");
+  await write(A, "Plans/p.md", "a plan", "a plan for bob\n");
+  await openNote(B, "Plans/p.md", "a plan for bob");
+  await openNote(B, "Note.md", "first text"); // Plans arrived, Note.md did not
+  await settings();
+  await add(".", "Sync the whole vault?");
+  await A.until(`!(${chip("Plans")})`, "the whole vault takes in Plans");
+  await A.ev(`__btn("Close")`);
+  await openNote(B, "Note.md", "only at alice");
+
+  step("bob renames the note alice types in: no letter lost, no file left under the old name");
+  await openNote(A, "Note.md", "only at alice");
+  await openNote(B, "Note.md", "only at alice");
+  // typing goes by messages: a hidden test tab's timers run once a second
+  await A.ev(`window.__n = 0; window.__write = () => { window.__stop = false; const c = new MessageChannel(); let next = 0;
+    c.port1.onmessage = () => { const v = document.querySelector(".editor")?.cmView, t = performance.now(); if (v && t > next) { next = t + 100; v.dispatch({ changes: { from: v.state.doc.length, insert: "w" + (window.__n++) + "\\n" } }); } if (!window.__stop) c.port2.postMessage(0); }; c.port1.onmessage(); }; true`);
+  const renameAtBob = async (from, to) => {
+    await B.ev(`document.querySelector(".filebar .menu summary").click(); __btn("Rename")`);
+    await B.until(`!!document.querySelector("dialog[open] input")`, "rename dialog");
+    await B.ev(`__fill("dialog[open] input", ${JSON.stringify(to)}); __btn("Rename")`);
+    await B.until(`${has(to)} && !(${has(from)})`, "renamed at bob");
+  };
+  const allThere = async (from, to) => {
+    await A.until(`document.querySelector(".crumbs")?.title === ${JSON.stringify(to)}`, "alice's note has its new name", 30000);
+    await A.ev(`window.__stop = true`);
+    await sleep(2000);
+    await A.ev(`__btn("Sync now")`); await A.synced("typing uploaded");
+    const n = await A.ev(`window.__n`);
+    const lost = await A.ev(`(() => { const l = new Set(__text().split("\\n")); return Array.from({ length: window.__n }, (_, i) => "w" + i).filter((x) => !l.has(x)).join(" "); })()`);
+    if (!n || lost) throw new Error(`typed ${n} lines, lost: ${lost}`);
+    if (await A.ev(has(from))) throw new Error("the old name came back at alice");
+    await openNote(B, to, `w${n - 1}\n`);
+    if (await B.ev(has(from))) throw new Error("the old name came back at bob");
+  };
+  // she starts typing when the rename is done here and the 60 new files of the same sync still come down
+  await A.ev(`(() => { const s = document.getElementById("status"); new MutationObserver((_, o) => { if (s.textContent.startsWith("Downloading")) { o.disconnect(); window.__write(); } }).observe(s, { childList: true, characterData: true, subtree: true }); return true; })()`);
+  await B.ev(`__btn("Pause")`);
+  await renameAtBob("Note.md", "Moved/New name.md");
+  await B.ev(`__pick(${JSON.stringify(Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`More/${i}.md`, `file ${i}\n`])))})`);
+  await B.ev(`__btn("Import a folder")`);
+  await B.until(has("More/59.md"), "60 files at bob");
+  await B.ev(`__btn("Sync now")`);
+  await A.until(has("More/59.md"), "alice has the files", 30000);
+  await allThere("Note.md", "Moved/New name.md");
+  // she types before it comes: the rename waits until her text is uploaded
+  await A.ev(`window.__write(); true`);
+  await renameAtBob("Moved/New name.md", "Again.md");
+  await B.ev(`__btn("Sync now")`); await B.synced("bob's second rename uploaded");
+  await sleep(1500);
+  await A.ev(`window.__stop = true`);
+  await allThere("Moved/New name.md", "Again.md");
+
+  step("pause in the middle of an upload, open another vault: it syncs; back, Resume sends the rest");
+  const N = 300;
+  await A.ev(`__pick(${JSON.stringify(Object.fromEntries(Array.from({ length: N }, (_, i) => [`Many/${i}.md`, `file ${i}\n`])))})`);
+  await A.ev(`window.__held = ""; const s = document.getElementById("status"); new MutationObserver((_, o) => { if (/^Uploading [1-9]/.test(s.textContent)) { o.disconnect(); window.__held = s.textContent; __btn("Pause"); } }).observe(s, { childList: true, characterData: true, subtree: true }); true`);
+  await A.ev(`__btn("Import a folder")`);
+  await A.until(`window.__held !== "" && document.getElementById("status").textContent === "Sync paused"`, "paused while uploading", 30000);
+  await sleep(1000);
+  if (await B.ev(`document.querySelectorAll(".file[title^='Many/']").length`) >= N) throw new Error("the pause held nothing back");
+  await cover("Second");
+  await enter("Second");
+  await A.synced("the other vault syncs");
+  await write(A, "Other.md", "other vault", "changed after the switch\n");
+  await cover("Team");
+  await enter("Team");
+  await A.until(`document.getElementById("status").textContent === "Sync paused"`, "Team is still paused");
+  await A.ev(`__btn("Resume")`); await A.synced("the rest uploaded");
+  await B.ev(`__btn("Sync now")`);
+  await B.until(`document.querySelectorAll(".file[title^='Many/']").length === ${N}`, "bob has every file", 30000);
+}
+
+try {
+  await send("session.new", { capabilities: {} });
+  await send("session.subscribe", { events: ["log.entryAdded"] });
+  const A = await tab("alice", true), B = await tab("bob", false);
+  await A.size(1280, 800); await B.size(1280, 800);
+  await (PART === "tour" ? tour : more)(A, B);
 
   if (a11y.length) throw new Error(`accessibility problems (axe-core):\n  ${a11y.join("\n  ")}`);
 
   const bad = logs.filter((l) => !/favicon|downloadable font|Layout was forced|source map/i.test(l));
   for (const l of bad) console.log("  browser", l);
-  console.log(`E2E PASSED (screenshots in ${SHOTS}/)`);
+  console.log(`E2E PASSED${PART === "tour" ? ` (screenshots in ${SHOTS}/)` : ""}`);
 } catch (e) {
   console.log("E2E FAILED:", e.message);
   for (const l of logs) console.log("  browser", l);

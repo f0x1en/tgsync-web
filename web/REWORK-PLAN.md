@@ -7,13 +7,9 @@ page and colours. Source to match: `../tgsync/src/ui.ts` (windows, settings), `v
 
 ## State now
 
-All code below is written in the working tree, NOT committed (app.ts, style.css, e2e.mjs, README.md, ROADMAP.md).
-Do not `git checkout`, `git stash` or `git reset` here before step 3.
-
-- Type-check passes. `npm run web-test` passed before the last small edits.
-- `npm run web-e2e`: the new code passed in full on 2026-12-27, no failed axe rule.
-- Changed after the last e2e run started, so not tested: phone layout of settings rows and history filters (style.css), and
-  a check for a switched vault in the `catch` of `syncOnce` (app.ts).
+Steps 1 to 4 are done (2026-12-27), committed locally, not pushed. `npm run web-test` and `npm run web-e2e` pass; e2e now
+has two parts that run at once (`tour`, `more`). Step 4 found one bug, fixed: text typed right after another device renamed
+the open note was saved under the old name. Next: step 5.
 
 Written:
 
