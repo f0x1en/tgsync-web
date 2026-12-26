@@ -205,11 +205,12 @@ try {
 
   step("alice: the Invite button gives a link");
   await A.ev(`__btn("Invite")`);
-  await A.until(`!!document.querySelector("dialog[open] textarea[aria-label='Invite link']")?.value`, "invite link");
+  await A.until(`!!document.querySelector("dialog[open] textarea[aria-label='Invite']")?.value`, "invite link");
   const invite = await A.ev(`document.querySelector("dialog[open] textarea").value`);
   if (!/\?demo#invite=tgsync1-.*&name=Team$/.test(invite)) throw new Error(`not an invite link: ${invite.slice(0, 80)}`);
+  await A.until(`!!document.querySelector("dialog[open] .qr canvas")`, "the invite's QR code");
   await A.shot("06-invite");
-  await A.ev(`__btn("Close")`);
+  await A.ev(`__btn("Done")`);
 
   step("bob: join with the invite");
   await B.go(URL0); // a second tab on ?demo shows the doors, not alice's last vault
@@ -234,10 +235,19 @@ try {
   const code = await B.ev(`document.querySelector(".code").textContent`);
   await B.shot("07-waiting");
 
+  /** The request's window: opened by itself when nobody types, else from the row above the files. */
+  const letIn = async () => {
+    await A.ev(`document.querySelector("dialog[open] select[aria-label=Role]") || __btn("Let in…"); true`);
+    await A.until(`document.querySelector("dialog[open] select[aria-label=Role]")?.value === "editor"`, "the request's window, as Editor");
+    await shots(A, "07b-let-in");
+    await A.axe("let in");
+    await A.ev(`__btn("Let in")`);
+    await A.until(`!document.querySelector("dialog[open]")`, "let in: the window closes", 30000);
+  };
   step(`alice: let bob in (code ${code})`); // no Sync now: bob's request must reach alice's tab by itself
-  await A.until(`document.getElementById("asks").innerText.includes(${JSON.stringify(code)} + ") wants to join")`, "bob's request above the files", 30000);
-  await shots(A, "07b-asks");
-  await A.ev(`__btn("Let in")`);
+  await A.until(`document.getElementById("asks").innerText.includes(${JSON.stringify(code)} + ") asks to join")`, "bob's request above the files", 30000);
+  await A.shot("07b-asks");
+  await letIn();
   await A.until(`document.getElementById("asks").innerText === ""`, "bob let in");
 
   step("bob: gets the notes and the picture");
@@ -248,7 +258,7 @@ try {
 
   step("alice makes bob a viewer: he reads, cannot write; then an owner");
   const bobRole = `dialog[open] select[aria-label^="Role of bob"]`;
-  await A.ev(`__btn("Members")`);
+  await A.ev(`__btn("Settings")`);
   await A.until(`!!document.querySelector(${JSON.stringify(bobRole)})`, "members");
   await A.ev(`__fill(${JSON.stringify(bobRole)}, "viewer")`);
   await A.until(`document.querySelector(${JSON.stringify(bobRole)})?.value === "viewer" && !document.querySelector(${JSON.stringify(bobRole)}).disabled`, "bob is a viewer", 30000);
@@ -262,7 +272,7 @@ try {
   await B.ev(`document.querySelector(".editor").cmView.dispatch({ changes: { from: 0, insert: "viewer typed " } }); document.querySelector(".cm-task")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); true`);
   if (await B.ev(`__text()`) !== before) throw new Error("a viewer's note changed");
   await shots(B, "07c-viewer");
-  await A.ev(`__btn("Members")`);
+  await A.ev(`__btn("Settings")`);
   await A.until(`!!document.querySelector(${JSON.stringify(bobRole)})`, "members again");
   await A.ev(`__fill(${JSON.stringify(bobRole)}, "owner")`);
   await A.until(`document.querySelector(${JSON.stringify(bobRole)})?.value === "owner" && !document.querySelector(${JSON.stringify(bobRole)}).disabled`, "bob is an owner", 30000);
@@ -270,8 +280,8 @@ try {
   await B.ev(`__btn("Sync now")`);
   await B.synced("bob synced, not read-only");
   await B.until(`!document.querySelector(".readonly")`, "bob's banner gone");
-  await B.ev(`__btn("Members")`);
-  await B.until(`document.querySelector("dialog[open] select")?.value === "owner" && /You\\s*Owner/.test(document.querySelector("dialog[open]").innerText)`, "bob sees two owners, himself one", 30000);
+  await B.ev(`__btn("Settings")`);
+  await B.until(`document.querySelector("dialog[open] select")?.value === "owner" && /bob \\([0-9a-f-]+\\) \\(you\\)\\s*Owner/.test(document.querySelector("dialog[open]").innerText)`, "bob sees two owners, himself one", 30000);
   await B.ev(`__btn("Close")`);
 
   step("both edit one note at once; both edits survive");
@@ -298,11 +308,16 @@ try {
   await A.ev(`__btn("Sync now")`);
   await A.until(`__text().includes("JUNK FROM BOB")`, "alice sees the junk", 30000);
   await A.shot("08a-junk");
-  await A.ev(`__btn("Put things back")`);
-  await A.until(`[...document.querySelectorAll("dialog[open]")].pop()?.innerText.includes("Untick what to keep") && [...document.querySelectorAll("dialog[open]")].pop().innerText.includes("Ideas.md")`, "bob's files, ticked");
+  await A.ev(`__btn("Version history")`);
+  await A.until(`!!document.querySelector("dialog[open] .diff .added") && document.querySelector("dialog[open] .diff").innerText.includes("+ JUNK FROM BOB")`, "the newest change and what it did");
+  await A.until(`[...document.querySelectorAll("dialog[open] [aria-label='Whose changes'] option")].some((o) => o.textContent.startsWith("bob"))`, "bob in the person menu");
+  await A.ev(`__fill("dialog[open] [aria-label='Whose changes']", [...document.querySelectorAll("dialog[open] [aria-label='Whose changes'] option")].find((o) => o.textContent.startsWith("bob")).value)`);
+  await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Undo all")`, "Undo all", 30000);
   await shots(A, "08b-undo");
-  await A.ev(`[...[...document.querySelectorAll("dialog[open]")].pop().querySelectorAll("button")].find((b) => /^Undo \\d+ files?$/.test(b.textContent)).click(); true`);
-  await A.until(`![...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes("Put things back"))`, "undo done", 30000);
+  await A.ev(`__btn("Undo all")`);
+  await A.until(`[...document.querySelectorAll("dialog[open]")].some((d) => /Undo bob.*changes\\?/.test(d.innerText) && d.innerText.includes("Ideas.md"))`, "asked to confirm the undo", 30000);
+  await A.ev(`__btn("Undo")`);
+  await A.until(`!document.querySelector("dialog[open]")`, "undo done", 30000);
   await A.ev(`__file("Ideas.md")`);
   await A.until(`!__text().includes("JUNK FROM BOB") && __text().includes("Offline first (alice)")`, "junk gone, alice's edit kept", 30000);
   await A.shot("08c-after-undo");
@@ -380,12 +395,12 @@ try {
     throw new Error(`links in code must stay as written:\n${ideas}`);
 
   step("alice removes bob; bob sees why, asks to join again; let back in, what he made while out is moved aside");
-  await A.ev(`__btn("Members")`);
+  await A.ev(`__btn("Settings")`);
   await A.until(`!!document.querySelector(${JSON.stringify(bobRole)})`, "members for removal");
   await A.ev(`__fill(${JSON.stringify(bobRole)}, "editor")`);
   await A.until(`document.querySelector(${JSON.stringify(bobRole)})?.value === "editor" && !document.querySelector(${JSON.stringify(bobRole)}).disabled`, "bob is an editor", 30000);
-  await A.ev(`__btn("Remove")`);
-  await A.until(`[...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes("Remove member"))`, "asked to confirm removal");
+  await A.ev(`document.querySelector("dialog[open] [aria-label^='Remove… bob']").click(); true`);
+  await A.until(`[...document.querySelectorAll("dialog[open]")].some((d) => /Remove bob .*\\?/.test(d.innerText))`, "asked to confirm removal");
   await A.ev(`__btn("Remove")`);
   await A.until(`!document.querySelector(${JSON.stringify(bobRole)})`, "bob removed", 30000);
   await A.ev(`__btn("Close")`);
@@ -400,11 +415,8 @@ try {
   const code2 = await B.ev(`document.querySelector(".code").textContent`);
   await A.ev(`__btn("Sync now")`);
   await A.synced("alice synced 3");
-  await A.ev(`__btn("Members")`);
-  await A.until(`document.querySelector("dialog[open]")?.innerText.includes(${JSON.stringify(code2)})`, "bob's new request", 30000);
-  await A.ev(`__btn("Let in")`);
-  await A.until(`!document.querySelector("dialog[open]")?.innerText.includes("Asking to join")`, "bob let in again");
-  await A.ev(`__btn("Close")`);
+  await A.until(`document.getElementById("asks").innerText.includes(${JSON.stringify(code2)})`, "bob's new request", 30000);
+  await letIn();
   await B.ev(`__btn("Check now")`);
   await B.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "bob back in, with the notes", 30000);
   if (await B.ev(`[...document.querySelectorAll(".file")].some((b) => b.title === "junk.md")`)) throw new Error("junk made while out is still in bob's vault");
@@ -414,43 +426,74 @@ try {
   if (await A.ev(`[...document.querySelectorAll(".file")].some((b) => b.title === "junk.md")`)) throw new Error("junk made while out reached alice");
 
   step("alice downloads a key backup (restored at the end)");
-  await A.ev(`const o = URL.createObjectURL; URL.createObjectURL = (b) => { b.text().then((t) => { window.__backup = t; }); return o.call(URL, b); }; __btn("Settings")`);
-  await A.until(`!!document.querySelector("dialog[open] input[type=password]")`, "settings");
-  await A.ev(`__fill("[aria-label='Backup password']", "long password"); __fill("[aria-label='Backup password again']", "long password"); __btn("Download key backup")`);
-  await A.until(`(window.__backup ?? "").startsWith("-----BEGIN AGE ENCRYPTED FILE-----")`, "backup made", 30000).catch(async (e) => { throw new Error(e.message + "\nTOASTS: " + await A.ev(`document.getElementById("toasts").innerText`)); });
-  const backup = await A.ev(`window.__backup`);
+  await A.ev(`__btn("Settings")`);
+  await A.until(`!!document.querySelector("dialog[open]")`, "settings");
+  await A.ev(`__btn("Make a backup…")`);
+  for (const _ of [1, 2]) {
+    await A.until(`document.querySelector("dialog[open]:last-of-type input[type=password]")?.value === ""`, "password asked");
+    await A.ev(`__fill("dialog[open]:last-of-type input[type=password]", "long password"); __btn("Continue")`);
+  }
+  await A.until(`(document.querySelector("dialog[open] textarea[aria-label='Key backup']")?.value ?? "").startsWith("-----BEGIN AGE ENCRYPTED FILE-----")`, "backup made", 30000);
+  const backup = await A.ev(`document.querySelector("dialog[open] textarea[aria-label='Key backup']").value`);
+  await A.ev(`__btn("Done")`);
   await A.ev(`__btn("Close")`);
 
-  step("history");
-  await A.ev(`__btn("Put things back")`);
-  await A.until(`!!document.querySelector("dialog[open] [data-tab=time]")`, "put things back");
-  await A.ev(`__btn("By time")`);
-  await A.until(`document.querySelector("dialog[open]")?.innerText.includes("Go back to here")`, "history rows");
-  await A.shot("09-history");
+  step("alice pauses: her edit stays here; Resume sends it");
+  await A.ev(`__btn("Pause")`);
+  await A.until(`document.getElementById("status").textContent === "Sync paused"`, "paused");
+  await A.ev(`__file("Ideas.md")`); await A.until(`!!document.querySelector(".cm-content") && __text().startsWith("# Ideas")`, "ideas");
+  await A.ev(`__type((t) => t + "written while paused\\n")`);
+  await sleep(7000);
+  await A.go(await A.ev(`location.href`)); // a pause is kept over a reload
+  await A.until(`document.getElementById("status").textContent === "Sync paused"`, "still paused");
+  await B.ev(`__file("Ideas.md")`); await B.until(`!!document.querySelector(".cm-content")`, "bob's ideas");
+  await B.ev(`__btn("Sync now")`); await B.synced("bob synced");
+  if (await B.ev(`__text().includes("written while paused")`)) throw new Error("a paused edit was uploaded");
+  await A.ev(`__btn("Resume")`); await A.synced("alice resumed");
+  await B.ev(`__btn("Sync now")`);
+  await B.until(`__text().includes("written while paused")`, "bob gets the edit after Resume", 30000);
+
+  step("alice leaves a folder out: it is not uploaded; the picker brings it back");
+  await A.ev(`__btn("Settings")`);
+  await A.until(`!!document.querySelector("dialog[open] [aria-label='Add… Excluded folders']")`, "folder rows");
+  await A.ev(`__btn("Add… Excluded folders")`);
+  await A.until(`!!document.querySelector("dialog[open] input[aria-label=Folder]")`, "folder picker");
+  await A.ev(`document.querySelector("dialog[open] .file[title=Plans]").click(); true`);
+  await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Plans ×")`, "Plans left out");
+  await A.until(`(async () => { const d = await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle("demo-vaults")).getDirectoryHandle("Team")).getDirectoryHandle(".tgsync"); for await (const [n, f] of d.entries()) if (f.kind === "file" && (await (await f.getFile()).text()).includes("\\n/Plans/\\n")) return true; return false; })()`, "the ignore file says so");
+  await A.ev(`__btn("Plans ×: remove from Excluded folders")`);
+  await A.until(`![...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Plans ×")`, "Plans syncs again");
   await A.ev(`__btn("Close")`);
+
+  step("the rename reached bob as a rename: his log says so");
+  await B.ev(`__btn("Sync activity")`);
+  await B.until(`document.querySelector("dialog[open]")?.innerText.includes("Renamed Daily/2026-12-01.md to Plans/2026-12-01.md")`, "renamed, not deleted and downloaded");
+  await B.ev(`__btn("Close")`);
 
   step("tour: every remaining screen, for a look");
-  const dialog = async (button, name, ready = "true", tab = "") => {
+  const dialog = async (button, name, ready = "true", before = "") => {
     await A.ev(`__btn(${JSON.stringify(button)})`);
-    if (tab) { await A.until(`!!document.querySelector("dialog[open] [role=tab]")`, name); await A.ev(`__btn(${JSON.stringify(tab)})`); }
-    await A.until(`!!document.querySelector("dialog[open]") && (${ready})`, name);
+    await A.until(`!!document.querySelector("dialog[open]")`, name);
+    if (before) await A.ev(before);
+    await A.until(ready, name, 30000);
     await sleep(500);
     await shots(A, name, true);
     await A.axe(name);
     await A.ev(`__btn("Close")`);
   };
-  await dialog("Settings", "10-settings");
-  await dialog("Put things back", "09-history", `!document.querySelector("dialog[open]").innerText.includes("Loading")`, "By time");
-  await dialog("Members", "06-members", `document.querySelector("dialog[open]").innerText.includes("Remove")`);
-  await dialog("Put things back", "11-deleted", `!document.querySelector("dialog[open]").innerText.includes("Loading")`, "Deleted files");
-  await dialog("Sync log", "12-log");
+  const loaded = `!document.querySelector("dialog[open]").innerText.includes("Loading")`;
+  await dialog("Settings", "10-settings", `document.querySelector("dialog[open]").innerText.includes("Remove…")`);
+  await dialog("Settings", "06-members", `document.querySelector("dialog[open]").innerText.includes("Remove…")`, `document.querySelector("dialog[open] .body").scrollTop = 600; true`);
+  await dialog("Version history", "09-history", `!!document.querySelector("dialog[open] .version") && ${loaded}`);
+  await dialog("Version history", "11-deleted", loaded, `__fill("dialog[open] [aria-label=What]", "deleted")`);
+  await dialog("Sync activity", "12-activity");
   await A.ev(`__file("Welcome.md")`); await A.until(`!!document.querySelector(".filebar .menu")`, "welcome");
   await A.ev(`document.querySelector(".filebar .menu summary").click(); true`);
   await A.shot("13-file-menu");
   await A.ev(`document.querySelector(".filebar .menu").open = false; true`);
-  await A.ev(`document.querySelector(".filebar .menu summary").click(); __btn("Versions")`);
+  await A.ev(`document.querySelector(".filebar .menu summary").click(); __btn("Open version history")`);
   await A.until(`!!document.querySelector("dialog[open]") && !document.querySelector("dialog[open]").innerText.includes("Loading")`, "versions");
-  await shots(A, "14-versions", false);
+  await shots(A, "14-file-history", false);
   await A.ev(`__btn("Close")`);
   await A.ev(`__btn("New note")`);
   await A.until(`!!document.querySelector("dialog[open] input")`, "new note dialog");
@@ -514,8 +557,8 @@ try {
   await A.axe("backup door");
   await A.ev(`__fill("[aria-label='Backup password']", "long password"); __btn("Restore")`);
   await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "Team back at once, with the notes", 30000);
-  await A.ev(`__btn("Members")`);
-  await A.until(`[...document.querySelectorAll("dialog[open] li")].some((l) => l.innerText.includes("You") && (l.querySelector("select")?.value ?? l.querySelector(".pill:last-child")?.textContent.toLowerCase()) === "owner")`, "an owner, as before", 30000);
+  await A.ev(`__btn("Settings")`);
+  await A.until(`[...document.querySelectorAll("dialog[open] .item")].some((l) => /\\(you\\)\\s*Owner/.test(l.innerText))`, "an owner, as before", 30000);
   await A.ev(`__btn("Close")`);
 
   if (a11y.length) throw new Error(`accessibility problems (axe-core):\n  ${a11y.join("\n  ")}`);
