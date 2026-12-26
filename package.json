@@ -1,6 +1,6 @@
 {
   "name": "tgsync-web",
-  "version": "0.3.34",
+  "version": "0.3.36",
   "private": true,
   "description": "tgsync web: the browser app of tgsync (https://github.com/f0x1en/tgsync)",
   "license": "AGPL-3.0-or-later",
@@ -22,7 +22,7 @@
     "fflate": "0.8.3",
     "lucide": "1.87.0",
     "marked": "18.4.0",
-    "tgsync-core": "git+https://github.com/f0x1en/tgsync-core.git#fefbd621be0d3f7d07bdbcc5443bf835707df861"
+    "tgsync-core": "git+https://github.com/f0x1en/tgsync-core.git#d134cc16628c0a796678926a555becc772b511f7"
   },
   "devDependencies": {
     "@fontsource-variable/estedad": "5.3.0",
