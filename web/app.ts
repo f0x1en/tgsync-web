@@ -323,8 +323,8 @@ const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); ret
 async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>, o: {
   key: (r: R) => string; group: (r: R) => string; unit: string; label: (r: R) => string; empty: string;
   open: (r: R, view: HTMLElement, live: () => boolean) => void;
-  /** A checkbox before each row. */
-  pick?: { has: (r: R) => boolean; set: (r: R, on: boolean) => void };
+  /** A checkbox before each row (`can`: rows that can be ticked). */
+  pick?: { can: (r: R) => boolean; has: (r: R) => boolean; set: (r: R, on: boolean) => void };
 }): Promise<void> {
   el.replaceChildren(h("p", { class: "loading" }, "Loading…"));
   let drawn: string | null = null, chosen = "", asked = 0;
@@ -350,7 +350,7 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
         o.open(r, right, () => mine === asked);
       } }, o.label(r));
       const p = o.pick;
-      left.append(p ? h("div", { class: "pick" }, h("label", {}, h("input", { type: "checkbox", "aria-label": `Select ${o.label(r)}`, checked: p.has(r),
+      left.append(p ? h("div", { class: "pick" }, h("label", {}, h("input", { type: "checkbox", "aria-label": `Select ${o.label(r)}`, checked: p.has(r), disabled: !p.can(r),
         onchange: (e: Event) => p.set(r, (e.target as HTMLInputElement).checked) })), item) : item);
       if (o.key(r) === chosen) first = item; else first ??= item;
     }
@@ -1744,7 +1744,7 @@ class App {
       const whatIn = h("select", { "aria-label": "What", onchange: () => void draw() },
         ...[["all", "All changes"], ["changes", "Only changes"], ["deleted", "Deleted files"]].map(([v, t]) => h("option", { value: v }, t)));
       const undoBar = h("div"), pickBar = h("div"), list = h("div", { class: "panes" });
-      let shown: Row[] = []; // deleted files listed now, and those with their box ticked
+      let shown: Row[] = []; // changes listed now that can be put back, and those with their box ticked
       const picked = new Map<string, Row>();
       const show0 = row("Show", "", prefixIn, whoIn, whatIn);
       show0.classList.add("filters");
@@ -1771,7 +1771,7 @@ class App {
             ? (await setup.deleted(fresh, prefix, by)).map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
             : await setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by, ONE_CHANGE);
           if (now !== gen) throw new Error("stale");
-          if (only) { shown = rows; for (const k of picked.keys()) if (!rows.some((r) => r.rev === k)) picked.delete(k); drawPicked(); }
+          { shown = rows.filter(canPick); for (const k of picked.keys()) if (!rows.some((r) => r.rev === k)) picked.delete(k); drawPicked(); }
           for (const r of rows.filter((x) => x.op === "put" || x.op === "delete").slice(0, 3)) void change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
           const n = people.size;
           for (const r of rows) if (!people.has(r.by)) people.set(r.by, r.who); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
@@ -1785,35 +1785,39 @@ class App {
           label: (r) => `${hour(r.ts)} · ${r.who} ${VERB[r.op] ?? r.op} ${r.path}`,
           empty: only ? "No deleted files here." : by ? `No changes by ${people.get(by) ?? "them"} here.` : "No changes here yet.",
           open: (r, view, live) => show(r, prefix, view, live),
-          pick: only ? { has: (r) => picked.has(r.rev), set: (r, on) => { if (on) picked.set(r.rev, r); else picked.delete(r.rev); drawPicked(); } } : undefined,
+          pick: { can: canPick, has: (r) => picked.has(r.rev), set: (r, on) => { if (on) picked.set(r.rev, r); else picked.delete(r.rev); drawPicked(); } },
         }).catch((e) => { if (now === gen) list.replaceChildren(h("p", {}, `Could not load the history: ${msg(e)}`)); });
       };
 
-      /** Deleted files: how many are ticked, and one button to bring them all back. */
+      const canPick = (r: Row) => r.op === "put" || r.op === "delete";
+      /** How many changes are ticked, and one button to put them all back. */
       const drawPicked = (): void => {
-        const n = picked.size, all = n === shown.length;
+        const only = whatIn.value === "deleted", n = picked.size, all = n > 0 && (!only || n === shown.length); // all changes: every file at its newest version, no use
         pickBar.replaceChildren(...(shown.length ? [row(`${n} selected`, "",
-          h("button", { onclick: () => {
+          only || n ? h("button", { onclick: () => {
             picked.clear();
             if (!all) for (const r of shown) picked.set(r.rev, r);
-            for (const c of list.querySelectorAll<HTMLInputElement>(".pick input")) c.checked = !all;
+            for (const c of list.querySelectorAll<HTMLInputElement>(".pick input:enabled")) c.checked = !all;
             drawPicked();
-          } }, all ? "Select none" : "Select all"),
-          h("button", { class: "cta", disabled: !n, onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, bringBack) }, "Bring back selected"))] : []));
+          } }, all ? "Select none" : "Select all") : null,
+          h("button", { class: "cta", disabled: !n, onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, bringBack) }, only ? "Bring back selected" : "Restore selected"))] : []));
       };
 
       const bringBack = async (): Promise<void> => {
-        const rows = [...picked.values()], many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
-        if (!(await confirmBox(`Bring back ${many(rows.length)}?`, `${few(rows.map((r) => r.path))}. ${EVERYONE}`, "Bring back", true))) return;
+        const only = whatIn.value === "deleted", to = (r: Row) => r.now ?? r.path; // renamed since: the note as it is called now
+        // one file ticked twice: its newest ticked version (`shown` is newest first)
+        const ticked = shown.filter((r) => picked.has(r.rev)), rows = ticked.filter((r, i) => ticked.findIndex((x) => to(x) === to(r)) === i), many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+        if (!(await confirmBox(`${only ? "Bring back" : "Restore"} ${many(rows.length)}?`, [`${few(rows.map((r) => (r.op === "put" ? `${to(r)} (${when(r.ts)})` : to(r))))}.`,
+          rows.length < ticked.length && "A file ticked more than once: its newest ticked version.", EVERYONE].filter(Boolean).join(" "), only ? "Bring back" : "Restore", true))) return;
         const failed: string[] = [];
         for (const r of rows) try {
-          const { prev } = await change(r);
-          if (!prev) throw new Error("never uploaded");
-          await setup.restore(r.path, prev);
-        } catch (e) { failed.push(`${r.path}: ${msg(e)}`); }
+          const rev = r.op === "put" ? r.rev : (await change(r)).prev;
+          if (!rev) throw new Error("never uploaded");
+          await setup.restore(to(r), rev);
+        } catch (e) { failed.push(`${to(r)}: ${msg(e)}`); }
         await this.putBack();
         const done = rows.length - failed.length;
-        toast([done && `${many(done)} brought back.`, failed.length && `Not brought back: ${few(failed)}`].filter(Boolean).join(" "), failed.length ? 15_000 : 5000);
+        toast([done && `${many(done)} ${only ? "brought back" : "restored"}.`, failed.length && `Not ${only ? "brought back" : "restored"}: ${few(failed)}`].filter(Boolean).join(" "), failed.length ? 15_000 : 5000);
         void draw();
       };
 

@@ -834,6 +834,29 @@ async function more(A, B) {
   await openNote(B, "Lost.md", "to be deleted");
   await openNote(B, "Note.md", "first text");
 
+  step("tick a change of two files and restore both at once");
+  await write(A, "Lost.md", "to be deleted", "lost, changed\n");
+  await write(B, "Note.md", "first text", "note, changed\n");
+  await A.ev(`__btn("Sync now")`);
+  await openNote(A, "Note.md", "note, changed");
+  await history();
+  const tick = (label, nth) => A.until(`(() => { const box = [...document.querySelectorAll("dialog[open] .pick")].filter((p) => p.innerText.trim().endsWith(${JSON.stringify(label)}))[${nth}]?.querySelector("input"); if (!box) return false; if (!box.checked) { box.checked = true; box.dispatchEvent(new Event("change")); } return true; })()`, `box of "${label}"`, 30000);
+  await tick("bob changed Note.md", 0); // unticked below: bob's is the newest
+  await A.until(dialogSays("1 selected"), "one ticked");
+  await A.ev(`__btn("Select none")`);
+  await A.until(dialogSays("0 selected"), "none ticked");
+  await A.axe("history, to pick");
+  await tick("deleted Lost.md", 0); // a delete: the text before it
+  await tick("alice changed Note.md", 0);
+  await confirm("Restore selected", "Restore 2 files?", "Restore", true);
+  await A.until(`document.getElementById("toasts").innerText.includes("2 files restored.")`, "both restored", 30000);
+  await A.ev(`__btn("Close")`);
+  await openNote(A, "Lost.md", "to be deleted");
+  await openNote(A, "Note.md", "first text");
+  await A.synced("both uploaded");
+  await openNote(B, "Lost.md", "to be deleted");
+  await openNote(B, "Note.md", "first text");
+
   step("only Plans syncs after . is removed; undo brings a removed folder back; . again syncs everything");
   await settings();
   await A.ev(`__btn(". ×: remove from Synced folders")`);
