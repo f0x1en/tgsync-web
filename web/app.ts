@@ -323,6 +323,8 @@ const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); ret
 async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>, o: {
   key: (r: R) => string; group: (r: R) => string; unit: string; label: (r: R) => string; empty: string;
   open: (r: R, view: HTMLElement, live: () => boolean) => void;
+  /** A checkbox before each row. */
+  pick?: { has: (r: R) => boolean; set: (r: R, on: boolean) => void };
 }): Promise<void> {
   el.replaceChildren(h("p", { class: "loading" }, "Loading…"));
   let drawn: string | null = null, chosen = "", asked = 0;
@@ -347,7 +349,9 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
         right.replaceChildren();
         o.open(r, right, () => mine === asked);
       } }, o.label(r));
-      left.append(item);
+      const p = o.pick;
+      left.append(p ? h("div", { class: "pick" }, h("label", {}, h("input", { type: "checkbox", "aria-label": `Select ${o.label(r)}`, checked: p.has(r),
+        onchange: (e: Event) => p.set(r, (e.target as HTMLInputElement).checked) })), item) : item);
       if (o.key(r) === chosen) first = item; else first ??= item;
     }
     el.replaceChildren(left, right);
@@ -617,7 +621,7 @@ class App {
       const code = d.invite.trim();
       if (!code) throw new Error("Paste the invite your friend sent you.");
       try { decodeInvite(code); } catch { throw new Error("That is not a whole tgsync invite. Copy all of it from the message, and paste it again."); }
-      await this.enter(d.checkName(), d.account, async () => { await logIn(code); await this.setup.join(code); });
+      await this.enter(d.checkName(), d.account, async () => { await logIn(code); await this.setup.join(code); }, true);
       return;
     }
     const b = await readBackup(d.backup, d.password);
@@ -630,26 +634,29 @@ class App {
       if (!skipped.length) await this.home("join");
       return;
     }
-    for (const [i, v] of todo.entries()) await this.enter(v.name, d.account, async () => { if (i === 0) await logIn(v.code); await this.setup.join(v.code); });
+    for (const [i, v] of todo.entries()) await this.enter(v.name, d.account, async () => { if (i === 0) await logIn(v.code); await this.setup.join(v.code); }, true);
     if (todo.length > 1) await this.openVault(todo[0].name);
     toast(`Keys restored. ${todo.map((v) => v.name).join(", ")} is back.${skipped.length ? ` ${skipped.join(", ")} was already here: left as it is.` : ""}`, 15_000);
   }
 
   /** Run a door's action in vault `name` (made for it if new). If it fails before the vault is set up, a vault
-   *  made for it goes again; if it works, the vault opens and syncs. */
-  private async enter(name: string, account: string, fn: () => Promise<unknown>): Promise<void> {
+   *  made for it goes again; if it works, the vault opens and syncs. `joining`: say how the download goes. */
+  private async enter(name: string, account: string, fn: () => Promise<unknown>, joining = false): Promise<void> {
     const fresh = !(await vaultNames()).includes(name);
     this.vault = name;
     this.settings = { ...loadSettings(name), account };
     this.host = new VaultHost(name);
     await this.host.load();
     this.setup = new VaultSetup(name, this.host, () => this.settings.account);
+    const said = h("p", { class: "hint", role: "status" }, "Reading the vault from Telegram. This can take a few minutes: keep this tab open.");
+    if (joining) document.querySelector(".vault-pane .group")?.append(said);
+    const timer = joining ? window.setInterval(() => void this.listFiles().then((f) => { if (f.length) said.textContent = `${f.length} files downloaded so far. Keep this tab open.`; }).catch(() => {}), 2000) : 0;
     try { await fn(); } catch (e) {
       const keep = !fresh || !!this.host.cfg() || this.setup.isWaiting();
       await this.closeVault();
       if (!keep) await (await (await navigator.storage.getDirectory()).getDirectoryHandle(VAULTS_DIR)).removeEntry(name, { recursive: true }).catch(() => {});
       throw e;
-    }
+    } finally { window.clearInterval(timer); said.remove(); }
     this.saveSettings();
     await this.openVault(name);
     if (this.host?.cfg()) await this.sync(true);
@@ -1736,10 +1743,12 @@ class App {
       const whoIn = h("select", { "aria-label": "Whose changes", onchange: () => void draw() }, h("option", { value: "" }, "Everyone"));
       const whatIn = h("select", { "aria-label": "What", onchange: () => void draw() },
         ...[["all", "All changes"], ["changes", "Only changes"], ["deleted", "Deleted files"]].map(([v, t]) => h("option", { value: v }, t)));
-      const undoBar = h("div"), list = h("div", { class: "panes" });
+      const undoBar = h("div"), pickBar = h("div"), list = h("div", { class: "panes" });
+      let shown: Row[] = []; // deleted files listed now, and those with their box ticked
+      const picked = new Map<string, Row>();
       const show0 = row("Show", "", prefixIn, whoIn, whatIn);
       show0.classList.add("filters");
-      body.append(show0, undoBar, list);
+      body.append(show0, undoBar, pickBar, list);
 
       const change = (r: Row) => {
         const k = `${r.path}\n${r.rev}`, had = changes.get(k);
@@ -1756,11 +1765,13 @@ class App {
         const now = ++gen, prefix = prefixIn.value.trim(), by = whoIn.value, what = whatIn.value, only = what === "deleted";
         changes.clear(); // a new list may know more (a version now on this device)
         void drawUndo(by, prefix);
+        shown = []; picked.clear(); drawPicked();
         await panes<Row>(list, async (fresh) => {
           const rows: Row[] = only // the filters apply before the newest 200 are taken
             ? (await setup.deleted(fresh, prefix, by)).map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
             : await setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by, ONE_CHANGE);
           if (now !== gen) throw new Error("stale");
+          if (only) { shown = rows; for (const k of picked.keys()) if (!rows.some((r) => r.rev === k)) picked.delete(k); drawPicked(); }
           for (const r of rows.filter((x) => x.op === "put" || x.op === "delete").slice(0, 3)) void change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
           const n = people.size;
           for (const r of rows) if (!people.has(r.by)) people.set(r.by, r.who); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
@@ -1774,7 +1785,36 @@ class App {
           label: (r) => `${hour(r.ts)} · ${r.who} ${VERB[r.op] ?? r.op} ${r.path}`,
           empty: only ? "No deleted files here." : by ? `No changes by ${people.get(by) ?? "them"} here.` : "No changes here yet.",
           open: (r, view, live) => show(r, prefix, view, live),
+          pick: only ? { has: (r) => picked.has(r.rev), set: (r, on) => { if (on) picked.set(r.rev, r); else picked.delete(r.rev); drawPicked(); } } : undefined,
         }).catch((e) => { if (now === gen) list.replaceChildren(h("p", {}, `Could not load the history: ${msg(e)}`)); });
+      };
+
+      /** Deleted files: how many are ticked, and one button to bring them all back. */
+      const drawPicked = (): void => {
+        const n = picked.size, all = n === shown.length;
+        pickBar.replaceChildren(...(shown.length ? [row(`${n} selected`, "",
+          h("button", { onclick: () => {
+            picked.clear();
+            if (!all) for (const r of shown) picked.set(r.rev, r);
+            for (const c of list.querySelectorAll<HTMLInputElement>(".pick input")) c.checked = !all;
+            drawPicked();
+          } }, all ? "Select none" : "Select all"),
+          h("button", { class: "cta", disabled: !n, onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, bringBack) }, "Bring back selected"))] : []));
+      };
+
+      const bringBack = async (): Promise<void> => {
+        const rows = [...picked.values()], many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+        if (!(await confirmBox(`Bring back ${many(rows.length)}?`, `${few(rows.map((r) => r.path))}. ${EVERYONE}`, "Bring back", true))) return;
+        const failed: string[] = [];
+        for (const r of rows) try {
+          const { prev } = await change(r);
+          if (!prev) throw new Error("never uploaded");
+          await setup.restore(r.path, prev);
+        } catch (e) { failed.push(`${r.path}: ${msg(e)}`); }
+        await this.putBack();
+        const done = rows.length - failed.length;
+        toast([done && `${many(done)} brought back.`, failed.length && `Not brought back: ${few(failed)}`].filter(Boolean).join(" "), failed.length ? 15_000 : 5000);
+        void draw();
       };
 
       /** One person picked, and you may undo their changes (owners: anyone; admins: editors and viewers): Undo all. */

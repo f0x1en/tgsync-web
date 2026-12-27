@@ -600,8 +600,10 @@ async function tour(A, B) {
   await A.until(`document.getElementById("toasts").innerText.includes("Wrong password")`, "wrong password refused", 30000);
   await A.shot("08b-backup-door");
   await A.axe("backup door");
+  await A.ev(`window.__told = false; new MutationObserver(() => { window.__told ||= document.getElementById("view").innerText.includes("keep this tab open"); }).observe(document.getElementById("view"), { childList: true, subtree: true }); true`);
   await A.ev(`__fill("[aria-label='Password']", "long password"); __btn("Restore")`);
   await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "Team back at once, with the notes", 30000);
+  if (!(await A.ev(`window.__told`))) throw new Error("the restore page does not say that it downloads");
   await A.ev(`__btn("Settings")`);
   await A.until(`[...document.querySelectorAll("dialog[open] .setting-item")].some((l) => /\\(you\\)\\s*Owner/.test(l.innerText))`, "an owner, as before", 30000);
   await A.ev(`__btn("Close")`);
@@ -805,6 +807,32 @@ async function more(A, B) {
   if (await A.ev(`__text()`) !== "a plan\n" || !(await A.ev(has("Lost.md")))) throw new Error("Go back to here: not the vault of that time");
   await A.synced("go back uploaded");
   await openNote(B, "Plans/p.md", "a plan");
+
+  step("tick two deleted files and bring both back at once");
+  for (const p of ["Lost.md", "Note.md"]) {
+    await A.ev(`__file(${JSON.stringify(p)})`);
+    await A.until(`document.querySelector(".crumbs")?.title === ${JSON.stringify(p)}`, `${p} open`);
+    await A.ev(`__btn("Delete file")`);
+    await A.until(dialogSays(`Delete ${p}?`), "asked to delete");
+    await A.ev(`__btn("Delete")`);
+    await A.until(`!(${has(p)})`, `${p} deleted`);
+  }
+  await A.ev(`__btn("Sync now")`); await A.synced("deletes uploaded");
+  await B.until(`!(${has("Lost.md")}) && !(${has("Note.md")})`, "both deleted at bob", 30000);
+  await history("deleted");
+  await A.until(`document.querySelectorAll("dialog[open] .pick input").length === 2`, "a box for each deleted file", 30000);
+  await A.axe("deleted files, to pick");
+  await A.ev(`const box = document.querySelector("dialog[open] .pick input"); box.checked = true; box.dispatchEvent(new Event("change")); true`); // not click(): __pick made that a file picker
+  await A.until(dialogSays("1 selected"), "one ticked");
+  await A.ev(`__btn("Select all")`);
+  await A.until(dialogSays("2 selected"), "both ticked");
+  await confirm("Bring back selected", "Bring back 2 files?", "Bring back", true);
+  await A.until(dialogSays("No deleted files here."), "both are off the list", 30000);
+  await A.ev(`__btn("Close")`);
+  await openNote(A, "Lost.md", "to be deleted");
+  await A.synced("both uploaded");
+  await openNote(B, "Lost.md", "to be deleted");
+  await openNote(B, "Note.md", "first text");
 
   step("only Plans syncs after . is removed; undo brings a removed folder back; . again syncs everything");
   await settings();

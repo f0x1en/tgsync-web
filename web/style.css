@@ -284,6 +284,8 @@ dialog.history { width: min(1000px, 95vw); }
 .versions, .version { overflow-y: auto; min-width: 0; }
 .day { font-weight: 600; margin: 12px 0 4px; }
 .versions .file { white-space: normal; overflow-wrap: anywhere; color: var(--text-normal); padding: 4px 12px; }
+.pick { display: flex; align-items: flex-start; }
+.pick label { padding: 6px 4px; cursor: pointer; }
 .versions .file.active { background: var(--accent); color: var(--on-accent); }
 .version .head { align-items: flex-start; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 8px; }
 .version .head .grow { flex-basis: 12rem; overflow-wrap: anywhere; }
@@ -366,6 +368,7 @@ button.busy::after { content: ""; width: .9em; height: .9em; border: 2px solid c
   button, a.button, button.icon, .menu > summary, .menu-list button, .file, .tree summary, #status, input, select { min-height: 44px; }
   button.icon, .menu > summary { min-width: 44px; }
   input[type="checkbox"] { min-height: 0; }
+  .pick label { padding: 14px 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
