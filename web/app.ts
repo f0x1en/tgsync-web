@@ -4,7 +4,7 @@
 // the browser (OPFS) and uses the same engine and Rust core as the Obsidian plugin, so one vault can be
 // used from both.
 import { Marked, type Tokens } from "marked";
-import { applyPatch, createPatch, diffLines } from "diff";
+import { applyPatch, createPatch } from "diff";
 import { unzipSync, zipSync } from "fflate";
 import { Stopped, VaultHost, Yielded } from "tgsync-core/host/src/node/host.ts";
 import { connect, saveCreds, type LoginPrompts } from "tgsync-core/host/src/node/telegram.ts";
@@ -20,6 +20,7 @@ import { DEVICE_IGNORE_FILE, newReport, type Report } from "tgsync-core/host/src
 import { KINDS, DEFAULT_SKIP, deviceIgnore } from "tgsync-core/host/src/choices.ts";
 import { LOG_FILE, VaultSetup, withCode, named, ROLE_TEXT, rolesFor, letInRoles, firstRole, type Advanced, type Ask } from "tgsync-core/host/src/setup.ts";
 import type { Role } from "tgsync-core/host/src/protocol.ts";
+import { Changes, EVERYONE, LOG_FILTERS, Picks, backQuestion, day, did, few, files, grouped, historyRows, isFile, logTime, mayUndo, nowAt, personLabel, putBackPlan, rowLabel, shown, undoPlan, type Row, type What } from "tgsync-core/host/src/historyview.ts";
 import { SAMPLE, SAMPLE_START } from "./sample.ts";
 import { DEMO, VAULTS_DIR, tabLock, vaultNames, webPlatform } from "./platform.ts";
 import { attachFiles, createEditor, format, freshState, replaceText, savedState } from "./editor.ts";
@@ -305,19 +306,6 @@ function renderMarkdown(text: string): HTMLElement {
 const roleMenu = (can: Role[], value: Role, label: string) => h("select", { "aria-label": label }, ...can.map((r) => h("option", { value: r, selected: r === value }, ROLE_TEXT[r][0])));
 
 // ------------------------------------------------------------------ version history (as the plugin's)
-type Row = { rev: string; first?: string; ts: number; who: string; by: string; op: string; path: string; copy: string | null; now?: string };
-const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
-/** What every recovery confirmation says it does to others. */
-const EVERYONE = "Syncs to everyone. Can be undone from history.";
-/** One person's uploads of one note, less than this apart (seconds), show as one change: a pause while typing is no new one. */
-const ONE_CHANGE = 2 * 60;
-const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-const hour = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-/** Up to 10 paths, then "and N more". */
-const few = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` and ${ps.length - 10} more` : "");
-/** `prefix` (a folder or file; "" = the whole vault) holds `p`. */
-const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
-
 /** Two panes: rows by group on the left, the chosen one on the right. Drawn at once from what this device knows, then again
  *  only if Telegram has news (the choice stays). `open` draws the right pane; what it loads later goes in only while `live()`. */
 async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>, o: {
@@ -328,9 +316,7 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
 }): Promise<void> {
   el.replaceChildren(h("p", { class: "loading" }, "Loading…"));
   let drawn: string | null = null, asked = 0;
-  const chosen = new Set<string>();
-  // Shift goes from the row `from`, on top of `kept` (what was chosen by then). `auto`: the newest row opened by itself, nobody chose it.
-  let from = "", kept: string[] = [], auto = false;
+  const picks = new Picks(o.key, o.many.can);
   const draw = (list: R[]) => {
     const keys = list.map(o.key).join("\n");
     if (keys === drawn) return;
@@ -338,79 +324,30 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
     if (!list.length) { el.replaceChildren(h("p", {}, o.empty)); return; }
     const left = h("div", { class: "versions" }), right = h("div", { class: "version" });
     const items: HTMLElement[] = [];
-    let last: string | null = null;
     /** Draw what is chosen: one row as itself, more as a list. */
     const open = () => {
       for (const [i, el] of items.entries()) {
-        const on = chosen.has(o.key(list[i]));
+        const on = picks.has(list[i]);
         el.classList.toggle("active", on);
         if (on) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
       }
-      const rs = list.filter((r) => chosen.has(o.key(r))), mine = ++asked;
+      const rs = picks.rows(), mine = ++asked;
       right.replaceChildren();
       if (rs.length === 1) o.open(rs[0], right, () => mine === asked); else if (rs.length) o.many.open(rs, right);
     };
-    const pick = (i: number, e: MouseEvent) => {
-      const k = o.key(list[i]), add = e.ctrlKey || e.metaKey, can = (key: string) => list.some((r) => o.key(r) === key && o.many.can(r));
-      if (e.shiftKey) {
-        const on = list.flatMap((r, j) => (kept.includes(o.key(r)) ? [j] : []));
-        let a = list.findIndex((r) => o.key(r) === from);
-        if (!kept.includes(from) && on.length) a = on.reduce((x, y) => (Math.abs(y - i) < Math.abs(x - i) ? y : x)); // Ctrl dropped it: from the nearest chosen row
-        if (a < 0) a = i;
-        chosen.clear();
-        for (const key of [...kept, ...list.slice(Math.min(a, i), Math.max(a, i) + 1).map(o.key)]) if (can(key)) chosen.add(key);
-      } else {
-        if (add && !can(k)) return;
-        if (!add || auto) chosen.clear();
-        for (const key of [...chosen]) if (!can(key)) chosen.delete(key); // a folder's row was open
-        if (!chosen.delete(k)) chosen.add(k);
-        from = k; kept = [...chosen];
-      }
-      auto = false;
-      open();
-    };
-    for (const [i, r] of list.entries()) {
-      const g = o.group(r);
-      if (g !== last) {
-        last = g;
-        const n = list.filter((x) => o.group(x) === g).length;
-        left.append(h("div", { class: "day" }, `${g} · ${n} ${o.unit}${n === 1 ? "" : "s"}`));
-      }
-      const item = h("button", { class: "file", dir: "auto", title: o.label(r), onclick: (e: MouseEvent) => pick(i, e) }, o.label(r));
+    for (const [i, { row, heading }] of grouped(list, o.group, o.unit).entries()) {
+      if (heading) left.append(h("div", { class: "day" }, heading));
+      const item = h("button", { class: "file", dir: "auto", title: o.label(row), onclick: (e: MouseEvent) => { picks.pick(i, e); open(); } }, o.label(row));
       left.append(item);
       items.push(item);
     }
     el.replaceChildren(left, right);
-    for (const k of chosen) if (!list.some((r) => o.key(r) === k)) chosen.delete(k);
-    kept = kept.filter((k) => list.some((r) => o.key(r) === k));
-    if (!chosen.size) { from = o.key(list[0]); chosen.add(from); kept = [from]; auto = true; }
+    picks.show(list);
     open(); // what was chosen before, else the newest
   };
   draw(await rows(false));
   draw(await rows(true));
 }
-
-/** What changed between two texts, line by line, into `el`: removed lines red, added lines green. -> any change. */
-function drawDiff(el: HTMLElement, before: string, after: string): boolean {
-  const parts = diffLines(before, after);
-  if (parts.every((p) => !p.added && !p.removed)) return false;
-  for (const p of parts) {
-    const [sign, cls] = p.added ? ["+ ", "added"] : p.removed ? ["- ", "removed"] : ["  ", "same"];
-    el.append(h("div", { class: cls }, p.value.replace(/\n$/, "").split("\n").map((l) => sign + l).join("\n")));
-  }
-  return true;
-}
-
-// ------------------------------------------------------------------ sync activity
-/** The log's filters: which lines each shows. */
-const LOG_FILTERS: Record<string, (text: string) => boolean> = {
-  All: () => true,
-  Errors: (t) => t.startsWith("Problem"),
-  Skipped: (t) => t.startsWith("Skipped"),
-  Conflicts: (t) => t.startsWith("Changed on two devices"),
-};
-/** The time; with the date if not today. */
-const logTime = (ms: number) => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString() : d.toLocaleString(); };
 
 // ------------------------------------------------------------------ settings (this browser)
 /** `folders`: what this device syncs (".": the whole vault; the start here, since a web vault is made for syncing). */
@@ -1766,7 +1703,7 @@ class App {
     await this.saveNow();
     await modal<void>("Version history", (body, close) => {
       const setup = this.setup, people = new Map<string, string>(); // id -> name, of everyone seen in a list
-      const changes = new Map<string, ReturnType<VaultSetup["change"]>>(); // what each change did, read once
+      const changes = new Changes(setup);
       let gen = 0, undoAsked = 0;
       const prefixIn = h("input", { value: path, placeholder: "File or folder", "aria-label": "File or folder", dir: "auto", onchange: () => void draw() });
       const whoIn = h("select", { "aria-label": "Whose changes", onchange: () => void draw() }, h("option", { value: "" }, "Everyone"));
@@ -1777,66 +1714,44 @@ class App {
       show0.classList.add("filters");
       body.append(show0, undoBar, list);
 
-      const change = (r: Row) => {
-        const k = `${r.path}\n${r.rev}`, had = changes.get(k);
-        if (had) return had;
-        const c = setup.change(r.path, r.rev, r.first);
-        changes.set(k, c);
-        const drop = () => { if (changes.get(k) === c) changes.delete(k); }; // a failed read is tried again at the next click
-        c.then((x) => { if (x.later) drop(); }, drop);
-        return c;
-      };
-
       /** The list again, as the filters say now; a list still loading for older filters is dropped. */
       const draw = async (): Promise<void> => {
-        const now = ++gen, prefix = prefixIn.value.trim(), by = whoIn.value, what = whatIn.value, only = what === "deleted";
+        const now = ++gen, prefix = prefixIn.value.trim(), by = whoIn.value, what = whatIn.value as What, only = what === "deleted";
         changes.clear(); // a new list may know more (a version now on this device)
         void drawUndo(by, prefix);
         await panes<Row>(list, async (fresh) => {
-          const rows: Row[] = only // the filters apply before the newest 200 are taken
-            ? (await setup.deleted(fresh, prefix, by)).map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
-            : await setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by, ONE_CHANGE);
+          const rows = await historyRows(setup, fresh, prefix, by, what);
           if (now !== gen) throw new Error("stale");
-          for (const r of rows.filter((x) => x.op === "put" || x.op === "delete").slice(0, 3)) void change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
+          changes.readAhead(rows);
           const n = people.size;
           for (const r of rows) if (!people.has(r.by)) people.set(r.by, r.who); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
           if (people.size !== n) {
             whoIn.replaceChildren(h("option", { value: "" }, "Everyone"),
-              ...[...people].map(([id, name]) => h("option", { value: id, selected: id === by }, `${name} · ${id.slice(0, 4)}-${id.slice(4, 8)}`)));
+              ...[...people].map(([id, name]) => h("option", { value: id, selected: id === by }, personLabel(id, name))));
           }
           return rows;
         }, {
           key: (r) => r.rev, group: (r) => day(r.ts), unit: only ? "file" : "change",
-          label: (r) => `${hour(r.ts)} · ${r.who} ${VERB[r.op] ?? r.op} ${r.path}`,
+          label: rowLabel,
           empty: only ? "No deleted files here." : by ? `No changes by ${people.get(by) ?? "them"} here.` : "No changes here yet.",
           open: (r, view, live) => show(r, prefix, view, live),
-          many: { can: (r) => r.op === "put" || r.op === "delete", open: showMany },
+          many: { can: isFile, open: showMany },
         }).catch((e) => { if (now === gen) list.replaceChildren(h("p", {}, `Could not load the history: ${msg(e)}`)); });
       };
 
       /** Several changes chosen: which, and one button to put them all back. */
       const showMany = (rows: Row[], view: HTMLElement): void => {
-        const only = rows.every((r) => r.op === "delete");
+        const plan = putBackPlan(setup, changes, rows, msg);
         view.append(h("div", { class: "row head" }, h("div", { class: "grow" }, `${rows.length} selected`),
-          h("div", { class: "row" }, h("button", { class: only ? "cta" : "", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => putBackMany(rows, only)) }, only ? "Bring back" : "Restore"))),
-        ...rows.map((r) => h("div", { class: "hint", dir: "auto" }, r.now ?? r.path)));
+          h("div", { class: "row" }, h("button", { class: plan.verb === "Bring back" ? "cta" : "", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => putBackMany(plan)) }, plan.verb))),
+        ...rows.map((r) => h("div", { class: "hint", dir: "auto" }, nowAt(r))));
       };
 
-      const putBackMany = async (chosen: Row[], only: boolean): Promise<void> => {
-        const to = (r: Row) => r.now ?? r.path; // renamed since: the note as it is called now
-        // one file chosen twice: its newest chosen version (the list is newest first)
-        const rows = chosen.filter((r, i) => chosen.findIndex((x) => to(x) === to(r)) === i), many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
-        if (!(await confirmBox(`${only ? "Bring back" : "Restore"} ${many(rows.length)}?`, [`${few(rows.map((r) => (r.op === "put" ? `${to(r)} (${when(r.ts)})` : to(r))))}.`,
-          rows.length < chosen.length && "A file selected more than once: its newest selected version.", EVERYONE].filter(Boolean).join(" "), only ? "Bring back" : "Restore", true))) return;
-        const failed: string[] = [];
-        for (const r of rows) try {
-          const rev = r.op === "put" ? r.rev : (await change(r)).prev;
-          if (!rev) throw new Error("never uploaded");
-          await setup.restore(to(r), rev);
-        } catch (e) { failed.push(`${to(r)}: ${msg(e)}`); }
+      const putBackMany = async (plan: ReturnType<typeof putBackPlan>): Promise<void> => {
+        if (!(await confirmBox(plan.title, plan.desc, plan.verb, true))) return;
+        const { done, failed } = await plan.run();
         await this.putBack();
-        const done = rows.length - failed.length;
-        toast([done && `${many(done)} ${only ? "brought back" : "restored"}.`, failed.length && `Not ${only ? "brought back" : "restored"}: ${few(failed)}`].filter(Boolean).join(" "), failed.length ? 15_000 : 5000);
+        toast([done && `${files(done)} ${plan.past}.`, failed.length && `Not ${plan.past}: ${few(failed)}`].filter(Boolean).join(" "), failed.length ? 15_000 : 5000);
         void draw();
       };
 
@@ -1847,46 +1762,40 @@ class App {
         if (!by) return;
         const m = await setup.members().catch(() => null);
         if (asked !== undoAsked || !m) return; // filters changed meanwhile: a later call draws it
-        const me = m.members.find((x) => x.you), x = m.members.find((x) => x.id === by), name = people.get(by) ?? x?.name ?? "them";
-        if (x?.you || !(me?.role === "owner" || (me?.role === "admin" && (!x || x.role === "editor" || x.role === "viewer")))) return;
+        const name = mayUndo(m.members, by, people.get(by));
+        if (name === null) return;
         undoBar.replaceChildren(row(`Undo all of ${name}'s changes${prefix ? ` in ${prefix}` : ""}`, "",
           h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => undoAll(by, name, prefix)) }, "Undo all")));
       };
 
       const undoAll = async (by: string, name: string, prefix: string): Promise<void> => {
-        const under = inside(prefix), plan = await setup.undoMember(by, 0, true);
-        const paths = plan.files.map((f) => f.path).filter(under), kept = plan.kept.filter(under);
-        const failed = plan.failed.filter((f) => under(f.slice(0, f.indexOf(": "))));
-        if (!paths.length) { toast(`Nothing of ${name}'s to undo${prefix ? ` in ${prefix}` : ""}.`); return; }
-        const desc = [`${paths.length === 1 ? "1 file goes" : `${paths.length} files go`} back to before ${name} changed ${paths.length === 1 ? "it" : "them"}: ${few(paths)}.`,
-          kept.length && `Kept (others changed them later): ${few(kept)}.`, failed.length && `Cannot be undone: ${few(failed)}.`, EVERYONE].filter(Boolean).join(" ");
-        if (!(await confirmBox(`Undo ${name}'s changes?`, desc, "Undo", true))) return;
-        const done = await setup.undoMember(by, 0, false, paths);
-        for (const f of done.failed) toast(`Not undone: ${f}`, 15_000);
-        const n = done.restored.length + done.removed.length;
+        const plan = await undoPlan(setup, by, name, prefix);
+        if (!plan) { toast(`Nothing of ${name}'s to undo${prefix ? ` in ${prefix}` : ""}.`); return; }
+        if (!(await confirmBox(`Undo ${name}'s changes?`, plan.desc, "Undo", true))) return;
+        const { done, failed } = await plan.run();
+        for (const f of failed) toast(`Not undone: ${f}`, 15_000);
         await this.putBack();
-        toast(`${name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
+        toast(`${name}'s changes are undone in ${files(done)}.`);
         close(null);
       };
 
       /** The right pane, at once: what the change was, its buttons and "…" (Go back to here); what it did fills in. */
       const show = (r: Row, prefix: string, view: HTMLElement, live: () => boolean): void => {
         const at = when(r.ts), out = h("div", { class: "diff", dir: "auto" }), buttons = h("div", { class: "row" });
-        const say = (text: string) => out.append(h("p", {}, text)), plain = (text: string) => out.append(h("div", {}, text));
         if (r.op === "put") buttons.append(h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
           if (!(await confirmBox("Restore this version?", EVERYONE, "Restore", true))) return;
-          const to = r.now ?? r.path; // renamed since: the note as it is called now
+          const to = nowAt(r); // renamed since: the note as it is called now
           await setup.restore(to, r.rev);
           await this.putBack();
           toast(`${to} is back as of ${at}.`);
           close(null);
         }) }, "Restore"));
         buttons.append(menu(icon(Ellipsis), "More", [h("button", { onclick: () => void busy(null, () => back(prefix, r.rev, at)) }, icon(History), "Go back to here")]));
-        view.append(h("div", { class: "row head" }, h("div", { class: "grow" }, h("div", { dir: "auto" }, `${r.who} ${VERB[r.op] ?? r.op} ${r.path}`),
+        view.append(h("div", { class: "row head" }, h("div", { class: "grow" }, h("div", { dir: "auto" }, did(r)),
           h("div", { class: "hint" }, `${at}${r.copy ? ` · other version: ${r.copy}` : ""}`)), buttons), out);
-        if (r.op !== "put" && r.op !== "delete") return;
+        if (!isFile(r)) return;
         out.append(h("p", { class: "loading" }, "Loading…"));
-        change(r).then((c) => {
+        changes.get(r).then((c) => {
           if (!live()) return;
           out.replaceChildren();
           const prev = c.prev;
@@ -1898,13 +1807,7 @@ class App {
             view.replaceChildren(h("p", {}, `${r.path} is back.`));
             void draw(); // the list without it
           }) }, "Bring back"));
-          if (r.op === "delete") {
-            if (!prev) say("Never uploaded: nothing to bring back.");
-            else if (c.before === null) say("No preview.");
-            else plain(c.before);
-          } else if (c.after === null) say("No preview.");
-          else if (c.before === null) plain(c.after);
-          else if (!prev) { say("First version."); plain(c.after); } else if (!drawDiff(out, c.before, c.after)) say("No change.");
+          out.append(...shown(r, c).map(({ text, kind }) => h(kind === "say" ? "p" : "div", { class: kind === "say" || kind === "text" ? null : kind }, text)));
         }, (e) => { if (live()) out.replaceChildren(h("p", {}, `Could not load it: ${msg(e)}`)); });
       };
 
@@ -1912,10 +1815,8 @@ class App {
       const back = async (prefix: string, rev: string, at: string): Promise<void> => {
         const where = prefix || "the whole vault";
         toast("Checking what changes…");
-        const plan = await setup.restoreTo(prefix, rev, true);
-        if (!plan.restored.length && !plan.removed.length) { toast(`${where} is already as it was then.`); return; }
-        const desc = [`${where} goes back to ${at}.`, plan.restored.length && `Older version: ${few(plan.restored)}.`,
-          plan.removed.length && `Removed (made later): ${few(plan.removed)}.`, EVERYONE].filter(Boolean).join(" ");
+        const desc = await backQuestion(setup, prefix, rev, at);
+        if (!desc) { toast(`${where} is already as it was then.`); return; }
         if (!(await confirmBox("Go back?", desc, "Go back", true))) return;
         toast(`${where} goes back…`, 60_000);
         const done = await setup.restoreTo(prefix, rev, false);
