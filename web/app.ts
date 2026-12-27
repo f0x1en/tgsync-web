@@ -323,39 +323,59 @@ const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); ret
 async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>, o: {
   key: (r: R) => string; group: (r: R) => string; unit: string; label: (r: R) => string; empty: string;
   open: (r: R, view: HTMLElement, live: () => boolean) => void;
-  /** A checkbox before each row (`can`: rows that can be ticked). */
-  pick?: { can: (r: R) => boolean; has: (r: R) => boolean; set: (r: R, on: boolean) => void };
+  /** Several rows chosen, as in a file list: Ctrl or ⌘ adds or drops one, Shift takes all up to it (`can`: rows that may be). */
+  many: { can: (r: R) => boolean; open: (rs: R[], view: HTMLElement) => void };
 }): Promise<void> {
   el.replaceChildren(h("p", { class: "loading" }, "Loading…"));
-  let drawn: string | null = null, chosen = "", asked = 0;
+  let drawn: string | null = null, asked = 0;
+  const chosen = new Set<string>();
   const draw = (list: R[]) => {
     const keys = list.map(o.key).join("\n");
     if (keys === drawn) return;
     drawn = keys;
     if (!list.length) { el.replaceChildren(h("p", {}, o.empty)); return; }
     const left = h("div", { class: "versions" }), right = h("div", { class: "version" });
-    let last: string | null = null, active: HTMLElement | null = null, first: HTMLElement | null = null;
-    for (const r of list) {
+    const items: HTMLElement[] = [];
+    let last: string | null = null, from = 0;
+    /** Draw what is chosen: one row as itself, more as a list. */
+    const open = () => {
+      for (const [i, el] of items.entries()) {
+        const on = chosen.has(o.key(list[i]));
+        el.classList.toggle("active", on);
+        if (on) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
+      }
+      const rs = list.filter((r) => chosen.has(o.key(r))), mine = ++asked;
+      right.replaceChildren();
+      if (rs.length === 1) o.open(rs[0], right, () => mine === asked); else o.many.open(rs, right);
+    };
+    const pick = (i: number, e: MouseEvent) => {
+      const k = o.key(list[i]), had = [...chosen], add = e.ctrlKey || e.metaKey;
+      if ((add || e.shiftKey) && !o.many.can(list[i])) return;
+      if (!add || e.shiftKey) chosen.clear();
+      if (e.shiftKey) for (const r of list.slice(Math.min(from, i), Math.max(from, i) + 1)) { if (o.many.can(r)) chosen.add(o.key(r)); }
+      else {
+        from = i;
+        if (add) for (const r of list) if (!o.many.can(r)) chosen.delete(o.key(r)); // a folder's row was open
+        if (add && had.includes(k) && chosen.size > 1) chosen.delete(k); else chosen.add(k);
+      }
+      open();
+    };
+    for (const [i, r] of list.entries()) {
       const g = o.group(r);
       if (g !== last) {
         last = g;
         const n = list.filter((x) => o.group(x) === g).length;
         left.append(h("div", { class: "day" }, `${g} · ${n} ${o.unit}${n === 1 ? "" : "s"}`));
       }
-      const item = h("button", { class: "file", dir: "auto", title: o.label(r), onclick: () => {
-        active?.classList.remove("active"); active?.removeAttribute("aria-current");
-        item.classList.add("active"); item.setAttribute("aria-current", "true"); active = item; chosen = o.key(r);
-        const mine = ++asked;
-        right.replaceChildren();
-        o.open(r, right, () => mine === asked);
-      } }, o.label(r));
-      const p = o.pick;
-      left.append(p ? h("div", { class: "pick" }, h("label", {}, h("input", { type: "checkbox", "aria-label": `Select ${o.label(r)}`, checked: p.has(r), disabled: !p.can(r),
-        onchange: (e: Event) => p.set(r, (e.target as HTMLInputElement).checked) })), item) : item);
-      if (o.key(r) === chosen) first = item; else first ??= item;
+      const item = h("button", { class: "file", dir: "auto", title: o.label(r), onclick: (e: MouseEvent) => pick(i, e) }, o.label(r));
+      left.append(item);
+      items.push(item);
     }
     el.replaceChildren(left, right);
-    first?.click(); // the one chosen before, else the newest
+    for (const k of chosen) if (!list.some((r) => o.key(r) === k)) chosen.delete(k);
+    if (!chosen.size) chosen.add(o.key(list[0]));
+    from = list.findIndex((r) => chosen.has(o.key(r)));
+    open(); // what was chosen before, else the newest
   };
   draw(await rows(false));
   draw(await rows(true));
@@ -1743,12 +1763,10 @@ class App {
       const whoIn = h("select", { "aria-label": "Whose changes", onchange: () => void draw() }, h("option", { value: "" }, "Everyone"));
       const whatIn = h("select", { "aria-label": "What", onchange: () => void draw() },
         ...[["all", "All changes"], ["changes", "Only changes"], ["deleted", "Deleted files"]].map(([v, t]) => h("option", { value: v }, t)));
-      const undoBar = h("div"), pickBar = h("div"), list = h("div", { class: "panes" });
-      let shown: Row[] = []; // changes listed now that can be put back, and those with their box ticked
-      const picked = new Map<string, Row>();
+      const undoBar = h("div"), list = h("div", { class: "panes" });
       const show0 = row("Show", "", prefixIn, whoIn, whatIn);
       show0.classList.add("filters");
-      body.append(show0, undoBar, pickBar, list);
+      body.append(show0, undoBar, list);
 
       const change = (r: Row) => {
         const k = `${r.path}\n${r.rev}`, had = changes.get(k);
@@ -1765,13 +1783,11 @@ class App {
         const now = ++gen, prefix = prefixIn.value.trim(), by = whoIn.value, what = whatIn.value, only = what === "deleted";
         changes.clear(); // a new list may know more (a version now on this device)
         void drawUndo(by, prefix);
-        shown = []; picked.clear(); drawPicked();
         await panes<Row>(list, async (fresh) => {
           const rows: Row[] = only // the filters apply before the newest 200 are taken
             ? (await setup.deleted(fresh, prefix, by)).map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
             : await setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by, ONE_CHANGE);
           if (now !== gen) throw new Error("stale");
-          { shown = rows.filter(canPick); for (const k of picked.keys()) if (!rows.some((r) => r.rev === k)) picked.delete(k); drawPicked(); }
           for (const r of rows.filter((x) => x.op === "put" || x.op === "delete").slice(0, 3)) void change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
           const n = people.size;
           for (const r of rows) if (!people.has(r.by)) people.set(r.by, r.who); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
@@ -1785,30 +1801,24 @@ class App {
           label: (r) => `${hour(r.ts)} · ${r.who} ${VERB[r.op] ?? r.op} ${r.path}`,
           empty: only ? "No deleted files here." : by ? `No changes by ${people.get(by) ?? "them"} here.` : "No changes here yet.",
           open: (r, view, live) => show(r, prefix, view, live),
-          pick: { can: canPick, has: (r) => picked.has(r.rev), set: (r, on) => { if (on) picked.set(r.rev, r); else picked.delete(r.rev); drawPicked(); } },
+          many: { can: (r) => r.op === "put" || r.op === "delete", open: showMany },
         }).catch((e) => { if (now === gen) list.replaceChildren(h("p", {}, `Could not load the history: ${msg(e)}`)); });
       };
 
-      const canPick = (r: Row) => r.op === "put" || r.op === "delete";
-      /** How many changes are ticked, and one button to put them all back. */
-      const drawPicked = (): void => {
-        const only = whatIn.value === "deleted", n = picked.size, all = n > 0 && (!only || n === shown.length); // all changes: every file at its newest version, no use
-        pickBar.replaceChildren(...(shown.length ? [row(`${n} selected`, "",
-          only || n ? h("button", { onclick: () => {
-            picked.clear();
-            if (!all) for (const r of shown) picked.set(r.rev, r);
-            for (const c of list.querySelectorAll<HTMLInputElement>(".pick input:enabled")) c.checked = !all;
-            drawPicked();
-          } }, all ? "Select none" : "Select all") : null,
-          h("button", { class: "cta", disabled: !n, onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, bringBack) }, only ? "Bring back selected" : "Restore selected"))] : []));
+      /** Several changes chosen: which, and one button to put them all back. */
+      const showMany = (rows: Row[], view: HTMLElement): void => {
+        const only = rows.every((r) => r.op === "delete");
+        view.append(h("div", { class: "row head" }, h("div", { class: "grow" }, `${rows.length} selected`),
+          h("div", { class: "row" }, h("button", { class: only ? "cta" : "", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => putBackMany(rows, only)) }, only ? "Bring back" : "Restore"))),
+        ...rows.map((r) => h("div", { class: "hint", dir: "auto" }, r.now ?? r.path)));
       };
 
-      const bringBack = async (): Promise<void> => {
-        const only = whatIn.value === "deleted", to = (r: Row) => r.now ?? r.path; // renamed since: the note as it is called now
-        // one file ticked twice: its newest ticked version (`shown` is newest first)
-        const ticked = shown.filter((r) => picked.has(r.rev)), rows = ticked.filter((r, i) => ticked.findIndex((x) => to(x) === to(r)) === i), many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+      const putBackMany = async (chosen: Row[], only: boolean): Promise<void> => {
+        const to = (r: Row) => r.now ?? r.path; // renamed since: the note as it is called now
+        // one file chosen twice: its newest chosen version (the list is newest first)
+        const rows = chosen.filter((r, i) => chosen.findIndex((x) => to(x) === to(r)) === i), many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
         if (!(await confirmBox(`${only ? "Bring back" : "Restore"} ${many(rows.length)}?`, [`${few(rows.map((r) => (r.op === "put" ? `${to(r)} (${when(r.ts)})` : to(r))))}.`,
-          rows.length < ticked.length && "A file ticked more than once: its newest ticked version.", EVERYONE].filter(Boolean).join(" "), only ? "Bring back" : "Restore", true))) return;
+          rows.length < chosen.length && "A file selected more than once: its newest selected version.", EVERYONE].filter(Boolean).join(" "), only ? "Bring back" : "Restore", true))) return;
         const failed: string[] = [];
         for (const r of rows) try {
           const rev = r.op === "put" ? r.rev : (await change(r)).prev;

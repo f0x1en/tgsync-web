@@ -808,7 +808,7 @@ async function more(A, B) {
   await A.synced("go back uploaded");
   await openNote(B, "Plans/p.md", "a plan");
 
-  step("tick two deleted files and bring both back at once");
+  step("choose two deleted files with Ctrl and bring both back at once");
   for (const p of ["Lost.md", "Note.md"]) {
     await A.ev(`__file(${JSON.stringify(p)})`);
     await A.until(`document.querySelector(".crumbs")?.title === ${JSON.stringify(p)}`, `${p} open`);
@@ -820,13 +820,14 @@ async function more(A, B) {
   await A.ev(`__btn("Sync now")`); await A.synced("deletes uploaded");
   await B.until(`!(${has("Lost.md")}) && !(${has("Note.md")})`, "both deleted at bob", 30000);
   await history("deleted");
-  await A.until(`document.querySelectorAll("dialog[open] .pick input").length === 2`, "a box for each deleted file", 30000);
-  await A.axe("deleted files, to pick");
-  await A.ev(`const box = document.querySelector("dialog[open] .pick input"); box.checked = true; box.dispatchEvent(new Event("change")); true`); // not click(): __pick made that a file picker
-  await A.until(dialogSays("1 selected"), "one ticked");
-  await A.ev(`__btn("Select all")`);
-  await A.until(dialogSays("2 selected"), "both ticked");
-  await confirm("Bring back selected", "Bring back 2 files?", "Bring back", true);
+  const click = (nth, keys = {}) => A.ev(`document.querySelectorAll("dialog[open] .versions .file")[${nth}].dispatchEvent(new MouseEvent("click", { bubbles: true, ...${JSON.stringify(keys)} })); true`);
+  const active = (n) => A.until(`document.querySelectorAll("dialog[open] .versions .file.active").length === ${n}`, `${n} chosen`);
+  await A.until(`document.querySelectorAll("dialog[open] .versions .file").length === 2`, "both listed", 30000);
+  await click(0);
+  await click(1, { ctrlKey: true });
+  await active(2);
+  await A.axe("two changes chosen");
+  await confirm("Bring back", "Bring back 2 files?", "Bring back", true);
   await A.until(dialogSays("No deleted files here."), "both are off the list", 30000);
   await A.ev(`__btn("Close")`);
   await openNote(A, "Lost.md", "to be deleted");
@@ -834,21 +835,23 @@ async function more(A, B) {
   await openNote(B, "Lost.md", "to be deleted");
   await openNote(B, "Note.md", "first text");
 
-  step("tick a change of two files and restore both at once");
+  step("Shift and Ctrl choose several changes; two restored at once");
   await write(A, "Lost.md", "to be deleted", "lost, changed\n");
   await write(B, "Note.md", "first text", "note, changed\n");
   await A.ev(`__btn("Sync now")`);
   await openNote(A, "Note.md", "note, changed");
   await history();
-  const tick = (label, nth) => A.until(`(() => { const box = [...document.querySelectorAll("dialog[open] .pick")].filter((p) => p.innerText.trim().endsWith(${JSON.stringify(label)}))[${nth}]?.querySelector("input"); if (!box) return false; if (!box.checked) { box.checked = true; box.dispatchEvent(new Event("change")); } return true; })()`, `box of "${label}"`, 30000);
-  await tick("bob changed Note.md", 0); // unticked below: bob's is the newest
-  await A.until(dialogSays("1 selected"), "one ticked");
-  await A.ev(`__btn("Select none")`);
-  await A.until(dialogSays("0 selected"), "none ticked");
-  await A.axe("history, to pick");
-  await tick("deleted Lost.md", 0); // a delete: the text before it
-  await tick("alice changed Note.md", 0);
-  await confirm("Restore selected", "Restore 2 files?", "Restore", true);
+  await click(0);
+  await click(2, { shiftKey: true });
+  await active(3);
+  await click(1, { ctrlKey: true });
+  await active(2);
+  const add = (label, ctrlKey) => A.until(`(() => { const b = [...document.querySelectorAll("dialog[open] .versions .file")].find((b) => b.textContent.endsWith(${JSON.stringify(label)})); b?.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: ${ctrlKey} })); return !!b; })()`, `row "${label}"`, 30000);
+  await add("deleted Lost.md", false); // a delete: the text before it
+  await active(1);
+  await add("alice changed Note.md", true);
+  await active(2);
+  await confirm("Restore", "Restore 2 files?", "Restore", true);
   await A.until(`document.getElementById("toasts").innerText.includes("2 files restored.")`, "both restored", 30000);
   await A.ev(`__btn("Close")`);
   await openNote(A, "Lost.md", "to be deleted");
@@ -861,7 +864,7 @@ async function more(A, B) {
   await settings();
   await A.ev(`__btn(". ×: remove from Synced folders")`);
   await A.until(dialogSays("Nothing syncs yet: add Synced folders."), "nothing syncs");
-  const add = async (folder, title) => {
+  const addFolder = async (folder, title) => {
     await A.ev(`__btn("Add… Synced folders")`);
     await A.until(`!!document.querySelector("dialog[open] input[aria-label=Folder]")`, "folder picker");
     await A.ev(`document.querySelector("dialog[open] .file[title=" + JSON.stringify(${JSON.stringify(folder)}) + "]").click(); true`);
@@ -869,7 +872,7 @@ async function more(A, B) {
     await A.ev(`__btn("Sync")`);
     await A.until(chip(folder), `${folder} is synced`);
   };
-  await add("Plans", "Sync Plans?");
+  await addFolder("Plans", "Sync Plans?");
   await A.ev(`__btn("Plans ×: remove from Synced folders")`);
   await A.until(`!(${chip("Plans")})`, "Plans removed");
   await A.ev(`[...document.querySelectorAll(".toast")].find((t) => t.textContent.startsWith("Plans removed from Synced folders")).click(); true`);
@@ -880,7 +883,7 @@ async function more(A, B) {
   await openNote(B, "Plans/p.md", "a plan for bob");
   await openNote(B, "Note.md", "first text"); // Plans arrived, Note.md did not
   await settings();
-  await add(".", "Sync the whole vault?");
+  await addFolder(".", "Sync the whole vault?");
   await A.until(`!(${chip("Plans")})`, "the whole vault takes in Plans");
   await A.ev(`__btn("Close")`);
   await openNote(B, "Note.md", "only at alice");
