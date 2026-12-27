@@ -846,6 +846,12 @@ async function more(A, B) {
   await active(3);
   await click(1, { ctrlKey: true });
   await active(2);
+  await click(0);
+  await click(2, { ctrlKey: true });
+  await click(4, { shiftKey: true });
+  await active(4); // what Ctrl chose stays
+  await click(3, { shiftKey: true });
+  await active(3); // a shorter range
   const add = (label, ctrlKey) => A.until(`(() => { const b = [...document.querySelectorAll("dialog[open] .versions .file")].find((b) => b.textContent.endsWith(${JSON.stringify(label)})); b?.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: ${ctrlKey} })); return !!b; })()`, `row "${label}"`, 30000);
   await add("deleted Lost.md", false); // a delete: the text before it
   await active(1);
