@@ -20,6 +20,7 @@ import { DEVICE_IGNORE_FILE, newReport, type Report } from "tgsync-core/host/src
 import { KINDS, DEFAULT_SKIP, deviceIgnore } from "tgsync-core/host/src/choices.ts";
 import { LOG_FILE, VaultSetup, withCode, named, ROLE_TEXT, rolesFor, letInRoles, firstRole, type Advanced, type Ask } from "tgsync-core/host/src/setup.ts";
 import type { Role } from "tgsync-core/host/src/protocol.ts";
+import { SAMPLE, SAMPLE_START } from "./sample.ts";
 import { DEMO, VAULTS_DIR, tabLock, vaultNames, webPlatform } from "./platform.ts";
 import { attachFiles, createEditor, format, freshState, replaceText, savedState } from "./editor.ts";
 import type { EditorView } from "@codemirror/view";
@@ -522,8 +523,24 @@ class App {
       })) : null, pane));
     if (door) { this.setUp(pane, door, name, link, names); return; }
     const way = (d: Door, title: string, button: string, cls = "") => row(title, "", h("button", { class: cls, onclick: () => void this.home(d, name) }, button));
-    pane.replaceChildren(h("h1", {}, "tgsync"), group(name ? `Set up syncing: ${name}` : "Set up syncing", [
+    const site = (href: string, text: string) => h("a", { href }, text);
+    pane.replaceChildren(h("h1", {}, "tgsync"),
+      h("p", { class: "lead" }, "Shared notes, end-to-end encrypted, synced through a private Telegram group. No server of our own."),
+      h("p", { class: "lead hint" }, DEMO ? "Demo: everything stays in this browser. " : site("?demo", "Try the demo, no account needed"), DEMO ? null : " · ", site("https://github.com/f0x1en/tgsync-web", "Source code")),
+      DEMO && !name ? group("Try it", [row("A small project with notes, a diagram and tasks", "", h("button", { onclick: (e: Event) => void busy(e.currentTarget as HTMLButtonElement, () => this.openSample(names)) }, "Open a sample vault"))]) : "",
+      group(name ? `Set up syncing: ${name}` : "Set up syncing", [
       way("join", "I have an invite", "Join a vault", "cta"), way("host", "Start a new vault", "Start a vault"), way("backup", "I have a key backup", "Restore keys")]));
+  }
+
+  /** Demo: a new vault with the sample notes, open at the first one. */
+  private async openSample(names: string[]): Promise<void> {
+    let name = "Library project";
+    for (let i = 2; names.includes(name); i++) name = `Library project ${i}`;
+    await this.enter(name, PERSON, async () => {
+      await this.setup.create();
+      for (const [p, text] of Object.entries(SAMPLE)) await this.host!.files.write(p, enc.encode(text), Date.now());
+    });
+    await this.openFile(SAMPLE_START);
   }
 
   /** One way to set up syncing, in the plugin's rows. Steps already done are not shown. */
@@ -574,7 +591,7 @@ class App {
             row("Telegram API id", "", apiId), row("Telegram API hash", "", apiHash));
           rows.push(row(`${++n}. Log in to Telegram`, "", act("Log in", "cta", async () => { await this.logIn({ invite: "", apiId: apiId.value, apiHash: apiHash.value }); toast("Logged in."); draw(); })));
         }
-        rows.push(row(`${++n}. Start syncing`, "", act("Start", s.loggedIn() ? "cta" : "", go, !s.loggedIn())));
+        rows.push(row(n ? `${++n}. Start syncing` : "Start syncing", "", act("Start", s.loggedIn() ? "cta" : "", go, !s.loggedIn())));
       }
       const title = { host: "Start a new vault", join: "Join a vault", backup: "Restore keys from a backup" }[door];
       pane.replaceChildren(h("h1", {}, "tgsync"), group(title, rows, () => void this.home(null, preset)));
@@ -1510,6 +1527,7 @@ class App {
       if (host !== this.host) return;
       this.lastSync = Date.now();
       this.show(this.paused ? "paused" : "synced"); // paused during the last file: still paused
+      if (pushed.pushed || pushed.applied_remote || pulled.applied_remote) this.showMeta(); // who changed the open note last
       this.told = "";
       localStorage.setItem(`tgsync-web/seen/${this.vault}`, JSON.stringify({ files: allPaths.length, at: Math.floor(Date.now() / 1000) })); // for its cover on the home page
       await this.lookForRequests();
@@ -1968,7 +1986,7 @@ class App {
       const folderRow = (name: string, key: "folders" | "skipFolders") => {
         const list = this.settings[key];
         const set = (next: string[]) => { this.settings[key] = next; this.saveChoices(); draw(); };
-        const r = row(name, "", ...list.map((f) => btn(`${f} ×`, () => {
+        const r = row(name, key === "folders" && list.includes(".") ? "The whole vault (.)" : "", ...list.map((f) => btn(`${f} ×`, () => {
           const at = this.settings[key].indexOf(f);
           set(this.settings[key].filter((x) => x !== f));
           toast(`${f} removed from ${name}. Click here to undo.`, 10_000, () => {

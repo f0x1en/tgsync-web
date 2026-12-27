@@ -195,8 +195,8 @@ function build(view: EditorView, hooks: EditorHooks): DecorationSet {
         else if (name === "ListMark" && /^[-*+]$/.test(state.sliceDoc(n.from, n.to)) && !/^\s*\[[ xX]\]/.test(state.sliceDoc(n.to + 1, n.to + 5))) replace(n.from, n.to, Decoration.replace({ widget: new BulletWidget() }));
         else if (name === "TaskMarker") {
           const listMark = n.node.parent?.parent?.getChild("ListMark");
-          if (listMark) replace(listMark.from, n.from - 1);
-          replace(n.from, n.to, Decoration.replace({ widget: new CheckWidget(/x/i.test(state.sliceDoc(n.from, n.to))) }));
+          if (listMark) replace(listMark.from, n.from);
+          replace(n.from, Math.min(n.to + 1, state.doc.lineAt(n.from).to), Decoration.replace({ widget: new CheckWidget(/x/i.test(state.sliceDoc(n.from, n.to))) }));
         } else if (name === "Image") {
           const url = n.node.getChild("URL");
           if (!url) return;

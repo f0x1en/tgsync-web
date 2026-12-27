@@ -12,6 +12,7 @@ import { extname, join, normalize } from "node:path";
 
 // Two parts, each with its own Firefox and profile: "tour" (every screen, with screenshots) and "more" (recovery,
 // folders, refusing, pausing, old settings). Without an argument both run at once: node web/e2e.mjs [tour|more]
+// "readme" is no check: it takes the README's pictures (docs/*.png) from the sample vault.
 const PART = process.argv[2];
 if (!PART) {
   const runs = ["tour", "more"].map((part) => new Promise((done) => {
@@ -22,9 +23,9 @@ if (!PART) {
   }));
   process.exit((await Promise.all(runs)).every(Boolean) ? 0 : 1);
 }
-if (!["tour", "more"].includes(PART)) { console.log(`no part ${PART}: tour or more`); process.exit(1); }
+if (!["tour", "more", "readme"].includes(PART)) { console.log(`no part ${PART}: tour, more or readme`); process.exit(1); }
 
-const DIST = "web/dist", SHOTS = "web/dist-shots", PORT = PART === "tour" ? 9336 : 9337;
+const DIST = "web/dist", SHOTS = "web/dist-shots", PORT = { tour: 9336, more: 9337, readme: 9338 }[PART];
 const AXE = await readFile("node_modules/axe-core/axe.min.js", "utf8");
 const a11y = []; // serious or critical problems axe-core finds on any screen
 if (PART === "tour") {
@@ -101,7 +102,7 @@ async function tab(name, first) {
       await sleep(250);
     }
   };
-  const size = (w, h) => send("browsingContext.setViewport", { context: ctx, viewport: { width: w, height: h } });
+  const size = (w, h, devicePixelRatio) => send("browsingContext.setViewport", { context: ctx, viewport: { width: w, height: h }, devicePixelRatio });
   /** Real key presses (WebDriver BiDi input actions), not made-up events. */
   const key = async (...keys) => {
     const K = { Tab: "\uE004", Enter: "\uE007", Escape: "\uE00C" };
@@ -119,10 +120,10 @@ async function tab(name, first) {
     }
   };
   return {
-    ev, until, size, key, axe,
+    name, ev, until, size, key, axe,
     go: async (url) => { await send("browsingContext.navigate", { context: ctx, url, wait: "complete" }); await until("!!document.getElementById('status')", "page"); },
     synced: (what) => until(`document.getElementById("status").textContent === "✓ Synced"`, what, 30000),
-    shot: async (file) => { await sleep(400); const r = await send("browsingContext.captureScreenshot", { context: ctx }); await writeFile(join(SHOTS, `${file}.png`), Buffer.from(r.result.data, "base64")); },
+    shot: async (file, dir = SHOTS) => { await sleep(400); const r = await send("browsingContext.captureScreenshot", { context: ctx }); await writeFile(join(dir, `${file}.png`), Buffer.from(r.result.data, "base64")); },
     theme: (t) => ev(`(t => t ? document.documentElement.dataset.theme = t : delete document.documentElement.dataset.theme)(${JSON.stringify(t)}); true`),
   };
 }
@@ -606,7 +607,73 @@ async function tour(A, B) {
   await A.ev(`__btn("Close")`);
 }
 
+/** The sample vault at alice, bob let in from the invite link, both on "Start here". */
+async function sample(A, B) {
+  await A.go(as("alice"));
+  await A.until(onDoors, "the doors");
+  await A.ev(`__btn("Open a sample vault")`);
+  await A.until(`document.querySelector(".crumbs")?.textContent === "Start here" && [...document.querySelectorAll("#view img")].some((i) => i.naturalWidth > 0)`, "the sample's first note, with its diagram", 30000);
+  await A.synced("sample synced");
+  await A.ev(`__btn("Settings")`);
+  await A.ev(`__btn("Invite…")`);
+  await A.until(`!!document.querySelector("dialog[open] textarea[aria-label='Invite']")?.value`, "invite link");
+  const invite = await A.ev(`document.querySelector("dialog[open] textarea").value`);
+  await A.ev(`__btn("Done")`);
+  await A.ev(`__btn("Close")`);
+  await B.go(invite.replace("?demo#", "?demo=bob#"));
+  await B.until(`!!document.querySelector("[aria-label='Invite link']")?.value`, "join page");
+  await B.ev(`__btn("Join")`);
+  await A.until(`document.getElementById("status").textContent.includes("1 waiting to join")`, "bob's request", 30000);
+  await A.ev(`document.querySelector("dialog[open] select[aria-label=Role]") || document.getElementById("status").click(); true`);
+  await A.until(`!!document.querySelector("dialog[open] select[aria-label=Role]")`, "the request's window");
+  await A.ev(`__btn("Let in")`);
+  await A.until(`!document.querySelector("dialog[open]")`, "let in", 30000);
+  await B.ev(`__btn("Sync now")`);
+  await B.until(has("Project plan.md"), "bob has the sample", 30000);
+  // every [[link]] of the sample leads to a note
+  const lost = await A.ev(`(() => { const names = [...document.querySelectorAll(".file")].map((b) => b.title.split("/").pop().replace(/\\.md$/, "")); return [...__text().matchAll(/(?<!!)\\[\\[([^\\]|]+)\\]\\]/g)].map((m) => m[1]).filter((t) => !names.includes(t)).join(", "); })()`);
+  if (lost) throw new Error(`sample links that lead nowhere: ${lost}`);
+}
+/** An edit of the plan by `T`, seen by `other`. */
+async function planEdit(T, other, from, to) {
+  for (const X of [T, other]) { await X.ev(`__file("Project plan.md")`); await X.until(`document.querySelector(".crumbs")?.title === "Project plan.md" && !!document.querySelector(".editor")`, "the plan open"); }
+  await T.ev(`__type((t) => t.replace(${JSON.stringify(from)}, ${JSON.stringify(to)}))`);
+  await T.ev(`__btn("Sync now")`); await T.synced("plan uploaded");
+  await other.until(`__text().includes(${JSON.stringify(to)})`, "the edit crossed over", 30000);
+  const who = T.name;
+  await other.until(`document.getElementById("meta").textContent.endsWith(" by ${who}")`, `the status bar says ${who} changed it`);
+}
+
+async function readme(A, B) {
+  const shot = (T, name) => T.shot(name, "docs");
+  await mkdir("docs", { recursive: true });
+  await A.size(1280, 800, 2); await B.size(1280, 800, 2);
+  await sample(A, B);
+  await planEdit(B, A, "| Started |", "| In review |");
+  await planEdit(A, B, "at 08:00.", "at 08:00, and never on Fridays.");
+  await planEdit(B, A, "Demo in week 12.", "Demo in week 12, room 204.");
+  await sleep(6000); // the messages go
+  await A.ev(`document.activeElement?.blur(); true`);
+  await A.theme("dark");
+  await shot(A, "note-dark");
+  await A.ev(`__btn("Version history")`);
+  await A.until(`!!document.querySelector("dialog[open] .diff .added")`, "history with a change", 30000);
+  await shot(A, "history");
+  await A.ev(`__btn("Close")`);
+  await A.ev(`__file("Meetings/یادداشت جلسه.md")`);
+  await A.until(`document.querySelector(".crumbs")?.title.includes("یادداشت")`, "the Persian note");
+  await A.size(390, 780, 2);
+  await shot(A, "phone-persian");
+  await A.ev(`__file("Start here.md")`);
+  await A.until(`document.querySelector(".crumbs")?.title === "Start here.md" && [...document.querySelectorAll("#view img")].some((i) => i.naturalWidth > 0)`, "the first note");
+  await shot(A, "phone-note");
+}
+
 async function more(A, B) {
+  step("the demo's sample vault: opens in one click, a second person joins, an edit crosses over");
+  await sample(A, B);
+  await planEdit(B, A, "Demo in week 12.", "Demo in week 13.");
+  await A.ev(`__btn("Manage vaults…")`);
   const dialogSays = (t) => `[...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes(${JSON.stringify(t)}))`;
   const chip = (t) => `[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === ${JSON.stringify(`${t} ×`)})`;
   const start = async (name, files) => {
@@ -834,7 +901,7 @@ try {
   await send("session.subscribe", { events: ["log.entryAdded"] });
   const A = await tab("alice", true), B = await tab("bob", false);
   await A.size(1280, 800); await B.size(1280, 800);
-  await (PART === "tour" ? tour : more)(A, B);
+  await { tour, more, readme }[PART](A, B);
 
   if (a11y.length) throw new Error(`accessibility problems (axe-core):\n  ${a11y.join("\n  ")}`);
 

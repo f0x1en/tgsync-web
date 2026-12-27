@@ -103,7 +103,7 @@ time { white-space: nowrap; }
 #right-toggle { margin-inline-start: auto; }
 #menu { display: none; }
 #view { grid-area: view; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; background: var(--background-primary); }
-#right { grid-area: right; width: 320px; display: flex; flex-direction: column; min-height: 0; background: var(--background-secondary); border-inline-start: 1px solid var(--border); }
+#right { grid-area: right; width: 320px; display: flex; flex-direction: column; min-height: 0; background: var(--background-secondary); border-inline-start: 1px solid var(--border); padding-bottom: 26px; /* the status bar */ }
 #right header { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border); flex: none; }
 #right header strong { flex: 1; font-weight: 500; }
 #right header > svg.ic { width: 16px; height: 16px; color: var(--text-muted); }
@@ -189,7 +189,7 @@ body.left-closed #left { display: none; }
 .cm-picture { display: inline-block; vertical-align: bottom; max-width: 100%; }
 .cm-picture img { display: block; max-width: 100%; }
 .cm-picture.missing { color: var(--text-error); font-size: .875em; }
-.cm-task, .preview li > input[type="checkbox"] { width: 16px; height: 16px; margin: 0 8px 0 0; vertical-align: -2px; }
+.cm-task, .preview li > input[type="checkbox"] { width: 16px; height: 16px; margin: 0; margin-inline-end: 8px; vertical-align: -2px; }
 .cm-line:has(> .cm-task:checked), .preview li:has(> input:checked) { color: var(--text-muted); text-decoration: line-through; }
 .cm-bullet { color: var(--text-muted); }
 .cm-table { cursor: text; }
@@ -227,6 +227,10 @@ body.no-vault #view { height: 100%; }
 .vault-pane { flex: 1; min-width: 0; overflow: auto; padding: 48px 32px; }
 .vault-pane > * { max-width: 620px; margin-inline: auto; }
 .vault-pane h1 { text-align: center; font-size: 28px; margin-bottom: 28px; }
+.vault-pane h1:has(+ .lead) { margin-bottom: 8px; }
+.lead { text-align: center; font-size: 15px; margin-block: 0 8px; }
+.lead.hint { font-size: var(--ui); margin-bottom: 28px; }
+.lead a { color: var(--text-accent); }
 .setup { width: 100%; max-width: 684px; margin: 0 auto; padding: 48px 32px; }
 
 /* settings rows, in cards */
@@ -301,6 +305,7 @@ progress { width: 100%; accent-color: var(--accent); }
 
 /* notices, top right */
 #toasts { position: fixed; inset-block-start: 16px; inset-inline-end: 16px; display: flex; flex-direction: column; gap: 8px; max-width: min(320px, calc(100vw - 32px)); z-index: 40; }
+body:not(.no-vault) #toasts { inset-block-start: 88px; } /* under the tab and the note's buttons */
 .toast { background: var(--background-secondary); color: var(--text-normal); border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; box-shadow: var(--shadow); unicode-bidi: plaintext; overflow-wrap: anywhere; cursor: pointer; }
 
 /* a button whose action runs: a small spinner after its word */
@@ -324,7 +329,7 @@ button.busy::after { content: ""; width: .9em; height: .9em; border: 2px solid c
   body.drawer #statusbar { display: flex; inset-inline: 0; z-index: 26; min-height: 48px; border-width: 1px 0 0; border-radius: 0; }
   body.drawer :is(#meta, #words) { display: none; }
   #sync-menu .menu-list { inset-inline: 0 auto; }
-  #right { position: fixed; inset: 0; z-index: 26; width: auto; border: none; padding-top: env(safe-area-inset-top); }
+  #right { position: fixed; inset: 0; z-index: 26; width: auto; border: none; padding-block: env(safe-area-inset-top) 0; }
   #right header { height: 48px; }
   .filebar { height: 48px; padding: 0 4px 0 52px; }
   .crumbs { padding: 0; }
@@ -339,10 +344,12 @@ button.busy::after { content: ""; width: .9em; height: .9em; border: 2px solid c
   /* the formatting bar: under the text, above the keyboard */
   .fmt { position: sticky; bottom: 0; z-index: 11; flex: none; display: flex; justify-content: space-around; padding: 2px 8px calc(2px + env(safe-area-inset-bottom)); background: var(--background-secondary); border-top: 1px solid var(--border); }
   /* over the top bar: never over the text being typed */
-  #toasts { inset-block-start: calc(6px + env(safe-area-inset-top)); inset-inline: 8px; max-width: none; }
+  #toasts, body:not(.no-vault) #toasts { inset-block-start: calc(6px + env(safe-area-inset-top)); inset-inline: 8px; max-width: none; }
   dialog.settings { width: 100vw; max-width: none; height: 100dvh; max-height: none; border: none; border-radius: 0; }
+  dialog.settings header { position: static; align-items: center; padding: 2px 4px 2px 16px; border-bottom: 1px solid var(--border); }
+  dialog.settings h2 { position: static; width: auto; height: auto; clip-path: none; }
   dialog.settings .body { grid-template-columns: minmax(0, 1fr); }
-  .settings-nav { display: none; border: none; padding-top: 48px; }
+  .settings-nav { display: none; border: none; }
   .at-nav .settings-nav { display: block; }
   .at-nav .settings-pane { display: none; }
   .settings-pane { padding: 4px 16px 32px; }
