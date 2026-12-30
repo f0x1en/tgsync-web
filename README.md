@@ -91,7 +91,7 @@ npm run web               # build into web/dist/ (any static host works)
 node web/e2e.mjs readme   # take the pictures above again (after npm run web)
 ```
 
-Every hour, CI follows tgsync's latest release: it pins the engine commit that release uses, tests, commits and publishes.
+`package.json` pins the tgsync-core commit; the web app does not depend on plugin releases.
 To use unreleased engine code, change the commit in `package.json`, run `npm install`, then commit.
 
 Keys: Ctrl+S saves and syncs, Alt+N makes a note, Ctrl+O opens one by name, Ctrl+B bold, Ctrl+I italic (⌘ on a Mac).
