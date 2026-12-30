@@ -53,7 +53,10 @@ flowchart LR
 
 | File | What it holds |
 |---|---|
-| `web/app.ts` | the app: vaults, sync, windows, settings |
+| `web/app.ts` | the app: vaults, files, sync |
+| `web/history.ts`, `web/settings.ts` | the Version history and Settings windows |
+| `web/markdown.ts` | the reading view, `[[links]]` |
+| `web/dom.ts` | small helpers: dialogs, menus, messages |
 | `web/editor.ts` | the live-preview editor |
 | `web/platform.ts` | browser storage, tab lock, the demo's stand-in for Telegram |
 | `web/e2e.mjs` | the end-to-end checks |
